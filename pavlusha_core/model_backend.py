@@ -14,7 +14,7 @@ class ProviderUnsupported(AgentError):
 
 class WorkerStreamInterrupted(AgentError):
     """Observer cancelled a response; its partial turn must never be executed."""
-    def __init__(self, turn: ProviderTurn):
+    def __init__(self, turn: ProviderTurn | None):
         super().__init__("Worker stream interrupted by observer")
         self.turn = turn
 

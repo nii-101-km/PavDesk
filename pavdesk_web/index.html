@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>PavDesk · Chat</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<symbol id="star" viewBox="0 0 32 32"><path d="M16 3v26M3 16h26M9.5 4.74l13 22.52M4.74 9.5l22.52 13M4.74 22.5l22.52-13M9.5 27.26l13-22.52" stroke-width="3.5"/></symbol>
+<symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 5v6h6M3.3 11a9 9 0 1 1 2.4 7"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+<symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+<symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></symbol>
+</defs>
+</svg>
+<header>
+<button id="toggle" aria-controls="inspector" aria-label="Toggle conversations and inspector" title="Toggle conversations and inspector"><svg><use href="#panel"/></svg></button>
+<div class="brand"><svg><use href="#star"/></svg>PavDesk</div>
+<span id="status">Connecting</span>
+<button id="new"><svg><use href="#reset"/></svg>Reset context</button>
+</header>
+<main>
+<aside id="inspector">
+<div class="heading">Conversations<button id="close" aria-label="Close panel">×</button></div>
+<section class="library">
+<button id="create" disabled>＋ New conversation</button>
+<nav id="list" aria-label="Conversations"></nav>
+<div class="actions"><button id="rename" disabled>Rename</button><button id="delete" disabled>Delete</button></div>
+</section>
+<section>
+<h2>Session</h2>
+<div class="row">Backend <b id="backend">—</b></div>
+<div class="row">Turns <b id="count">0</b></div>
+<label for="mode">Context mode</label>
+<select id="mode" disabled><option value="chat">Chat</option><option value="full">Full</option><option value="none">No history</option></select>
+<p id="description"></p>
+</section>
+<section>
+<h2>Context window</h2>
+<div class="row"><span id="window">No request yet</span><b id="percent"></b></div>
+<progress max="100" value="0" aria-label="Last prompt share of context window"></progress>
+<button id="inspect" disabled><svg><use href="#code"/></svg>View last prompt</button>
+</section>
+<section>
+<h2>Last generation</h2>
+<div class="row">Input tokens<b id="prompt_tokens">—</b></div>
+<div class="row">Output tokens<b id="completion_tokens">—</b></div>
+<div class="row">Reasoning tokens<b id="reasoning_tokens">—</b></div>
+<div class="row">Elapsed time<b id="seconds">—</b></div>
+</section>
+</aside>
+<section id="chat" aria-label="Conversation">
+<div id="title" dir="auto"></div>
+<div id="scroll">
+<div id="welcome">
+<svg id="art" viewBox="-110 -64 220 128" aria-hidden="true"></svg>
+<h1>Hello, I’m Pavlusha.</h1>
+<p>What would you like to work on?</p>
+<div id="prompts"><button>Brainstorm ideas</button><button>Explain a concept</button><button>Help me write</button></div>
+</div>
+<div id="turns"></div>
+</div>
+<div class="bottom">
+<div id="error" role="alert"></div>
+<form>
+<textarea id="input" placeholder="Message Pavlusha…" maxlength="32000" aria-label="Message Pavlusha" rows="2" required></textarea>
+<div class="bar"><svg><use href="#chip"/></svg><span id="model"></span>
+<button type="submit" id="send" title="Send message" aria-label="Send message" disabled><svg><use href="#arrow"/></svg></button>
+<button type="button" id="stop" hidden>■ &nbsp;Stop</button></div>
+</form>
+<footer>Enter to send &nbsp; · &nbsp; Shift + Enter for a new line</footer>
+</div>
+</section>
+</main>
+<dialog id="prompt"><div class="heading">Last prompt<button aria-label="Close">×</button></div><p>Messages passed to the model adapter.</p><pre></pre></dialog>
+<dialog id="confirm"><div class="heading" id="heading">Reset context?</div><p id="question"></p>
+<input id="name" aria-label="Conversation title" maxlength="100" hidden><div class="bar"><button id="cancel">Cancel</button><button id="accept">Reset context</button></div></dialog>
+</body></html>

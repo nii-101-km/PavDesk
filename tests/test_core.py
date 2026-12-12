@@ -148,7 +148,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(restored.state, agent.state)
         restored.reset_context()
         self.assertEqual(events[-1], ("context_reset", None, 1))
-        self.assertEqual(Agent(None, storage=store).state["history"], [])
+        self.assertEqual(Agent(None, storage=store).read_history(), agent.read_history())
 
     def test_write_failure_before_action_blocks_dispatch(self):
         from unittest.mock import Mock

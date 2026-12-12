@@ -135,6 +135,7 @@ class Session:
 
     def reset(self, reason):
         self.journal('history_archived', context_epoch=self.state['context_epoch'], history=self.state['history'])
+        self.state.setdefault('archived_history', []).extend(self.state['history'])
         self.state['history'] = []
         self.state['context_epoch'] += 1
         self.state['reset_reason'] = reason

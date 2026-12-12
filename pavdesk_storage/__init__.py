@@ -9,8 +9,11 @@ class JsonStorage:
         self._session = Session(Path(directory) / "pavdesk-v1", "pavdesk-conversation")
 
     def load(self):
-        return {key: self._session.state[key] for key in
-                ("session_id", "turn_id", "context_epoch", "history", "pending")}
+        state = self._session.state
+        return dict(session_id=state["session_id"], turn_id=state["turn_id"],
+                    context_epoch=state["context_epoch"], pending=state["pending"],
+                    context_start=state["turn_id"] - len(state["history"]),
+                    history=state.get("archived_history", []) + state["history"])
 
     def save(self, state, boundary, turn):
         session = self._session
@@ -24,5 +27,10 @@ class JsonStorage:
             raise ValueError(f"Unknown session boundary: {boundary}")
         # Keep v1 task metadata private to this adapter. On restart Session
         # discards journal turns beyond the last atomically published turn_id.
-        session.state.update(state)
+        # Keep the v1 history field safe to replay even for older readers.
+        snapshot = state.copy()
+        history = snapshot.pop("history")
+        active = snapshot["turn_id"] - snapshot.pop("context_start")
+        split = len(history) - active
+        session.state.update(snapshot, archived_history=history[:split], history=history[split:])
         session.save()
