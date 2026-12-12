@@ -1,0 +1,6 @@
+{
+  "modules": [
+    {"factory": "pavdesk_modules.builtin:count"},
+    {"factory": "pavdesk_modules.builtin:finish"}
+  ]
+}

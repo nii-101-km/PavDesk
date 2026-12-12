@@ -10,12 +10,17 @@ readme = "README-core.md"
 requires-python = ">=3.10"
 dependencies = ["jsonschema>=4.18,<5"]
 
+[project.optional-dependencies]
+gui = ["Pillow>=9", "python-xlib>=0.33,<1"]
+browser = ["websocket-client>=1.8,<2"]
+
 [project.scripts]
 pavdesk = "pavlusha_core.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_storage", "pavdesk_conversations", "pavdesk_web"]
+include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_storage", "pavdesk_conversations", "pavdesk_modules", "pavdesk_modules.*", "pavdesk_config", "pavdesk_web"]
 
 [tool.setuptools.package-data]
+pavdesk_modules = ["gui_browser.sh"]
 pavdesk_web = ["*.html", "*.css", "*.js"]
 pavlusha_core = ["PAVLUSHA-LICENSE.txt"]

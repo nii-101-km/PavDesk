@@ -1,6 +1,6 @@
 # PavDesk · Pavlusha Core prototype
 
-PavDesk runs independently with Python 3.10 or later. The only direct runtime dependency is `jsonschema`. The demo and tests run offline. Live chat needs a separately running model server.
+PavDesk runs independently with Python 3.10 or later. The core requires `jsonschema`. The optional CDP adapter uses `websocket-client`. The demo and tests run offline. Live chat needs a separately running model server.
 
 ## Install
 
@@ -26,7 +26,7 @@ The first command runs a single agent with scripted model responses. The `count`
 
 Start a compatible model server first. From this checkout run `./run-web.sh`, then open [PavDesk](http://127.0.0.1:8766/). With an installed wheel run `python -m pavdesk_web` in the same environment. Default settings use NInfer at `http://127.0.0.1:8080/v1`, model `qwen4-35b-a3b`, and chat context. Use `--port`, `--model`, `--url`, `--backend` or `--context` to override them. Stop the web server with Ctrl+C in its terminal. The model server runs independently.
 
-The browser client and Python server are optional. Use **New conversation**, **Rename** and **Delete** in the left panel. Each tab selects a conversation independently. Tabs on the same conversation share its messages and context settings. Switching chats or closing a tab leaves generation running. Stop a running chat before deleting it. Deleting the last chat creates a new empty one. The server binds to loopback and checks the host, origin and a page token. Other local users can still access it. Use only on a trusted machine. The UI does not enable tools.
+The browser client and Python server are optional. Use **New conversation**, **Rename** and **Delete** in the left panel. Each tab selects a conversation independently. Tabs on the same conversation share its messages and context settings. Switching chats or closing a tab leaves generation running. Stop a running chat before deleting it. Deleting the last chat creates a new empty one. The server binds to loopback and checks the host, origin and a page token. Other local users can still access it. Use only on a trusted machine. Quick-start chats use text replies. Configured tasks support the built-in tools described below.
 
 **By default the web server saves completed conversations, including model reasoning, in plain text** under `$XDG_DATA_HOME/pavdesk/conversations` (normally `~/.local/share/pavdesk/conversations`). Use `./run-web.sh --storage DIR` for a dedicated private directory or `./run-web.sh --memory` to skip disk storage. One server can open a directory at a time. Deleting a conversation removes its directory and journal. Drafts only survive switching within the current page. Stopped replies, failed requests, elapsed times and the last prompt preview are not restored on restart.
 
@@ -35,11 +35,37 @@ The browser client and Python server are optional. Use **New conversation**, **R
 - **View last prompt** shows messages at the adapter boundary. The adapter and server may further transform them. Reasoning reported by the model is visible in expandable sections.
 - **Reset context** marks a boundary in the transcript across tabs. Earlier messages stay visible in the conversation. All modes exclude them from future prompts. Changing context mode affects the next request in this conversation across all tabs and keeps the conversation. **No history** hides prior turns from the model while active. Returning to Chat or Full includes turns made in that mode since the last reset.
 
-The public Python API is `agent.chat(text, on_event=observer, should_cancel=predicate)`. Both callbacks are optional. The observer receives `(kind, data)` synchronously for request messages, reasoning and content fragments, and usage. Keep observers fast. Cancellation raises `WorkerStreamInterrupted`. The original non-streaming CLI does not depend on the web package.
+The public Python API is `agent.chat(text, on_event=observer, should_cancel=predicate)`. Both callbacks are optional. The observer receives `(kind, data)` synchronously for request messages, reasoning and content fragments, usage and committed tool actions (`action_completed` carries the action name and a detached result). Keep observers fast. Cancellation raises `WorkerStreamInterrupted`. The original non-streaming CLI does not depend on the web package.
+
+## Configure Pavlusha
+
+Choose **Configure Pavlusha** in the sidebar to prepare a new conversation. Start from the launch defaults, a configured conversation or a saved template. The **New conversation** shortcut keeps the original launch settings and optional trusted `--modules` manifest.
+
+1. Choose the backend, model, base URL, temperature, output limit and context mode. Enter an optional system prompt.
+2. Select **Chat** for text or **Task** for structured actions. **Guidance** adds instructions in either mode. Choose **Finish** or **Project State** and grant **Allow finish** for a task. Enable **Count** and **Allow count** for character counting. An enabled tool without permission appears in the schema but the runtime rejects its execution.
+3. Review the first system prompt, character count, available actions, permissions and response schema. Preview uses the actual request builder offline. It cannot verify server availability or measure tokenizer-specific usage.
+4. Choose **Start conversation** or enter a name and **Save template**. Select a saved template to update or delete it. Changing a template leaves existing conversations unchanged.
+
+Profiles use a fixed catalog of built-in modules. The browser cannot supply Python import paths. Use a loopback model URL or the exact server URL passed at launch. Only that launch URL receives the configured `PAVDESK_API_KEY`. If you change a remote launch URL, previously configured chats for the old remote server remain readable. Restart with the original URL to continue them.
+
+Templates live in `templates.json` in the storage directory. Each configured conversation keeps a copy of its settings in `conversation.json`. These files contain plain text, including prompts and permissions. Keep secrets out of profile fields. The application does not put the environment API key into profiles. With `--memory`, templates and conversations last only until shutdown.
+
+Task conversations show the final summary. Completed tool steps stay in model history even when a later step stops. The inspector shows the most recent request. Capacity is unavailable when the profile uses a different model or server than the one checked at launch.
+
+The [configuration package](pavdesk_config/__init__.py) also works independently of the web server.
+
+```python
+from pavdesk_config import build_agent, defaults, preview
+
+profile = defaults()
+profile.update(loop="task", modules={"count": {}, "finish": {}}, allow=["count", "finish"])
+print(preview(profile)["system"])
+agent = build_agent(profile)
+```
 
 ## Conversations
 
-The [conversations package](pavdesk_conversations/manager.py) works without HTTP or a browser. Each conversation owns an agent, worker state, context mode and history. Agents share the model backend. Use a backend that supports concurrent requests when generating in multiple chats.
+The [conversations package](pavdesk_conversations/manager.py) works without HTTP or a browser. Each conversation owns an agent, worker state, context mode and history. Quick-start agents share the model backend. Use a backend that supports concurrent requests when generating in multiple chats.
 
 ```python
 from pavdesk_conversations import Conversations
@@ -56,7 +82,7 @@ with Conversations(model, storage="./chats") as chats:
     print(state["turns"][-1])
 ```
 
-Omit `storage` for an in-memory collection. The manager starts with one empty conversation if the directory is new. It restores saved chats at startup, including their reset boundaries and modes. The launch mode applies to new chats. The launch model applies to all chats, including restored ones. Each directory contains `conversation.json` and a separate `pavdesk-v1` session. Closing the manager requests cancellation and waits for active workers before releasing the directory lock.
+Omit `storage` for an in-memory collection. The manager starts with one empty conversation if the directory is new. It restores saved chats at startup, including their reset boundaries and modes. Quick-start chats use the launch model and share its backend. Configured conversations restore their own profiles and use independent adapters. Each directory contains `conversation.json` and a separate `pavdesk-v1` session. Closing the manager requests cancellation and waits for active workers before releasing the directory lock.
 
 ## Chat with a model
 
@@ -132,6 +158,279 @@ Custom storage modules implement [SessionStorage](pavlusha_core/storage.py). The
 
 If a write fails, the agent blocks further operations. Inspect the stored state before resuming with a new instance. If the write fails before an action, the tool never runs.
 
+## Workspace modules
+
+Use a dedicated Linux working directory. Keep PavDesk itself and conversation storage outside it. Each configured conversation with workspace modules uses the same folder for that server. A new chat isolates history, **not files**. Test on a disposable copy before granting write access.
+
+```bash
+mkdir -p "$HOME/pavdesk-work"
+./run-web.sh --workdir "$HOME/pavdesk-work"
+```
+
+Open the **private launch link** printed in the terminal. Anyone with the link can configure tools while this server runs. The page moves its temporary access token from the URL fragment into tab session storage. Use the new link after each server restart. Choose **Configure Pavlusha**, **Task**, **Finish** and **Allow finish**. Enable the modules and permissions needed for the task. For a read-only first run, enable **Files** and allow only `list_directory`, `read_file` and `find_text`. **Project Map** can also supply navigation in Chat mode.
+
+Profiles cannot choose a host path. Templates are reusable in the workspace selected at launch. Saved workspace conversations are bound to a fingerprint of their original directory. Opening them with another directory or without one preserves transcript access and blocks generation. To resume, launch with the original directory. Quick-start conversations use the trusted launch manifest, if provided.
+
+| Module | What is available in PavDesk |
+|---|---|
+| Files | `list_directory`, numbered `read_file`, regex `find_text`, create-only `write_file` and single-match `replace_text`. Paths are relative to the workspace. Text files use UTF-8 and a 2 MB limit. |
+| Project Map | Python file and symbol ranges using the standard library AST. Up to 500 files and approximately 16,000 characters, refreshed on the first request after a reset. Set `ignore_dirs` as a JSON list or comma-separated names in the UI. No source code runs during indexing. |
+| Shell | `shell` executes Bash with write access to the whole workspace. Default timeout is 60 seconds, maximum 120. Combined output over 24,000 bytes is withheld. No GPU, KVM or host network. |
+| Programmatic | `execute_program` runs Python with full workspace write access and optional tool calls. |
+| Processes | `process_start`, `process_status`, `process_logs` and `process_stop` manage foreground commands across turns. |
+| GPU Shell | `shell_gpu` grants arbitrary workspace commands access to one launch-selected NVIDIA compute device. |
+| Orchestration | `delegate_agent` runs a child on selected inputs. `collect_agent` applies selected changes, including overwrites and deletions. |
+| Reasoning Code | `write_code_from_reasoning` creates or overwrites a file using a complete fenced code block. References expire on reset or restart. Requires a model that returns reasoning. |
+| Loop Detection | Warns the model when an identical cycle of one to three action/result pairs occurs three times. No reasoning interruption or history deletion. |
+| Android 9 | Run one headless Android TV emulator, inspect the screen and UI hierarchy, send input and use selected ADB commands. Requires separate launch permissions for host networking and KVM. |
+| GUI | Run a workspace command on a private 800×600 display, inspect screenshots and send mouse and keyboard input. Requires a vision-capable model. |
+| Images | `view_image` sends a scaled JPEG preview of a local PNG, JPEG or WebP to the next model call. Requires Pillow in system Python and a vision-capable model. The saved tool result contains metadata only. |
+| Draw.io | `drawio_save` validates uncompressed XML and creates an editable diagram. Desktop export is not included. |
+| Office | `odt_create`, `ods_create`, `ods_inspect`, `ods_read` and `ods_edit` use headless LibreOffice with system Python UNO. Editing requires a matching source revision and a new destination. Reads cover up to 256 cells. |
+| Expert | `ask_expert` sends the supplied question and context to a separate consultant. Web profiles use a loopback Chat Completions endpoint without a key. The trusted CLI factory `pavdesk_modules.expert:create_extension` requires explicit `allow_network` to send requests. |
+
+File content, map entries, command output and previews can reach the configured model. **Allow shell**, **Allow process_start**, **Allow execute_program**, **Allow gui_start** and **Allow shell_gpu** each grant arbitrary commands in the sandbox, including deletion and replacement of workspace files, regardless of individual Files permissions. Grants apply to every invocation. There is no interactive approval dialog. Do not mount folders containing secrets or untrusted links to important data. The sandbox exposes system directories read-only, including `/etc`. It does not impose disk, CPU or memory quotas.
+
+The Linux worker requires `/usr/bin/bwrap`, user namespaces and `/usr/bin/python3`. It starts with a cleared environment, private temporary directory and isolated network by default. Android can explicitly share the host network. Missing sandbox support returns an error without executing on the host. A failed or timed-out operation may have changed files. Inspect them before retrying. The expert HTTP client runs separately from the shell sandbox.
+
+Example CLI run with the [developer manifest](examples/developer.modules.json) and explicitly granted actions
+
+```bash
+./run-core.sh qwen4 --task --modules examples/developer.modules.json \
+  --workdir "$HOME/pavdesk-work" --allow-tool list_directory \
+  --allow-tool read_file --allow-tool find_text --allow-tool finish
+```
+
+Run `PAVDESK_TEST_BWRAP=1 PAVDESK_TEST_OFFICE=1 ./run-core.sh test` to include integration checks with transient workspaces, loopback HTTP, Pillow, Bubblewrap and LibreOffice. The model responses are scripted.
+
+### Programmatic
+
+Select **Task**, **Finish**, **Allow finish**, **Programmatic** and **Allow execute_program**. For each nested call, first enable the owning module and grant the tool, then select **Python can call** for that tool. The supported modules are Count, Files, Shell, Office, Draw.io, Orchestration and Browser (diagnostics only). The list starts empty. **Python itself can read, overwrite and delete workspace files and run commands even with an empty list.** It runs in a separate Bubblewrap sandbox without network, GPU or KVM access.
+
+Try the [programmatic manifest](examples/programmatic.modules.json) with a workspace containing a short UTF-8 file named `source.txt`.
+
+```bash
+./run-core.sh qwen4 --task --modules examples/programmatic.modules.json \
+  --workdir "$HOME/pavdesk-work" --allow-tool execute_program \
+  --allow-tool read_file --allow-tool count --allow-tool finish
+```
+
+The model can send a single `execute_program` action containing Python such as
+
+```python
+from pavlusha_tools import call
+rows = call("read_file", path="source.txt")["lines"]
+for row in rows:
+    print(call("count", text=row.split(": ", 1)[1])["count"])
+```
+
+The defaults are 60 seconds, 20 tool requests and 8,000 combined stdout/stderr bytes. The respective maxima are 300 seconds, 100 requests and 16,000 bytes. Rejected requests count toward the limit. The timer stops Python even during a nested action. An already running synchronous tool may take longer to return and changes can persist after failure or cancellation. Inspect results before retrying.
+
+The runtime records one outer operation with the code, output, call count and call statuses. The same pending-action recovery rules apply to the entire program. Each nested action must pass the current turn's schema and permission policy. The target must opt in with `programmatic=True` and return a JSON object without controls or observations. Only the outer handler receives `InvocationContext.call_tool`. Nested programs, pause and completion are unavailable from Python.
+
+### Processes, GPU access and delegation
+
+Run a foreground command with `process_start` and check its returned ID with `process_status` and `process_logs`. Each command has a separate network namespace. The ID confirms launch only. A conversation may start 64 processes per server session, with four running at once. The default lifetime is one hour and the maximum is one day. Stop a service with `process_stop`. Switching conversations, stopping generation and resetting context leave services running. Deleting the conversation or closing the server stops them. Python callers should call `agent.close()` when done.
+
+For GPU Shell, select a full UUID from `nvidia-smi -L` and launch with `--workdir DIR --gpu-uuid GPU-...`. Enable **GPU Shell** and **Allow shell_gpu**. The launcher checks the device and the sandbox binds its compute node plus NVIDIA control and UVM nodes. CUDA sees the selected device at ordinal zero. The server does not reserve GPU memory or unload the model. Select a card with sufficient free memory. A saved GPU conversation requires the same workspace and UUID. Set `PAVDESK_TEST_GPU` to that full UUID to run the CUDA integration test.
+
+The [delegation manifest](examples/delegation.modules.json) supports a child working on separate files. The following example authorizes file reading and creation, delegation, collection and completion. Process actions remain denied.
+
+```bash
+./run-core.sh qwen4 --task --modules examples/delegation.modules.json \
+  --workdir "$HOME/pavdesk-work" --allow-tool read_file --allow-tool write_file \
+  --allow-tool delegate_agent --allow-tool collect_agent --allow-tool finish
+```
+
+A child runs sequentially on the parent's backend with a fresh history. It receives the task and copies of selected inputs. It uses only permitted Files and Shell operations plus its own finish action. Delegation can copy the entire workspace with `["."]`. Collection checks file hashes against the initial copy and rejects conflicts and symbolic links. Avoid concurrent edits during collection. Both grants are independent of individual Files permissions. Up to 16 completed child directories remain available until the agent closes. Collect needed work before shutdown.
+
+On a dedicated, exclusive NInfer server with slot persistence enabled, the CLI option `--ninfer-snapshots` requests KV save and restore around delegation. Check `kv_status` for confirmation. Server-side snapshots may contain private data. The shared web server uses history only. There is no automatic model unload, parallel delegation or separate child server.
+
+### Project State and Interactive
+
+In **Task**, select **Project State** to replace standalone Finish. Grant `project_init`, `project_update`, `project_review_complete` and `finish`. The first action must create at least two work items with exactly one active. The sidebar tracks the plan. Updates can record decisions, deviations and evidence. The module checks structure and blocks completion until each item is DONE or SUPERSEDED. It cannot verify the truth of evidence.
+
+Every ten ordinary tool operations by default, the next action must review the plan and leave a brief handoff. The review may include changes. Set the interval to zero to disable reviews and omit the review permission. Planning, questions and finish attempts do not advance the counter. Each conversation reconstructs the plan, counter and latest handoff from committed results on restart. Resetting context keeps this project information. Start a new conversation for an independent plan. There is no automatic rollback on context overflow.
+
+Enable **Interactive** and allow `ask_user` to pause a task for a decision. The question is saved as a reply and releases the worker. Answer in the same conversation to continue. Use Chat or Full context. Resetting context clears the pending question from the prompt.
+
+Try the [project manifest](examples/project.modules.json) from a checkout with a running model server.
+
+```bash
+./run-core.sh qwen4 --task --modules examples/project.modules.json \
+  --allow-tool project_init --allow-tool project_update --allow-tool project_review_complete \
+  --allow-tool count --allow-tool ask_user --allow-tool finish
+```
+
+### Collaboration
+
+Select **Task**, **Finish** (or **Project State**), the required finish permissions and **Collaboration**. Grant the partner actions you need and choose **Start pair**. PavDesk creates two conversations, A and B, from the same profile. They have separate histories, adapters, tools and context settings. Workspace modules use the same launch directory. Coordinate edits to shared files.
+
+**Send to both** starts the same request in each idle conversation. Enter sends only to the selected conversation. The sidebar links to the partner and shows the shared plan, pending proposal, six recent messages and finish votes. Stop affects only the selected worker. A partner message reaches an idle agent on its next request. It does not start a new generation.
+
+- `partner_send`, `partner_read` and `partner_wait` exchange messages. Waiting is cancellable and lasts at most 30 seconds. The prompt includes up to twelve recent messages, participant status, plan and votes even without permission to request more messages.
+- `partner_nudge` can interrupt streamed reasoning. The agent discards the partial generation and retries with the updated mailbox. Each attempt counts toward the loop limit.
+- `partner_plan_read`, `partner_plan_propose` and `partner_plan_accept` manage one versioned plan. Only the other participant may accept the current proposal. Individual Project State plans remain separate.
+- `partner_close_discussion` proposes closure. A successful local `finish` casts a vote. Until both vote, a new message, nudge or plan change clears the votes. Check the latest votes and retry `finish` after reviewing changes. Both votes close the mailbox permanently. Start another pair for a new shared task.
+
+Each pair has a separate plain-text SQLite journal in the conversation storage directory. With `--memory` the journal stays in memory. Context resets keep the journal. Deleting either idle conversation removes the shared journal and leaves the other conversation independent. Copies of earlier tool actions and results may remain in its private history.
+
+For two independent CLI sessions use the trusted factory `pavdesk_modules.collaboration:create_extension` in both manifests. Set `database` to the same private SQLite file outside the workspace. Set `participant` and `partner` to distinct identifiers and swap them in the other manifest. Relative database paths resolve from the manifest directory. Use separate session storage and grant each permitted action with `--allow-tool`.
+
+### Browser
+
+Browser monitors one existing page selected at launch. It does not launch a browser or provide screenshots, mouse or keyboard control. Use a dedicated test page and browser profile. The page may be shared by multiple conversations on the same server. Each conversation has its own connection and event buffer.
+
+Install the optional dependency with `uv pip install --python .venv/bin/python '.[browser]'` or `.venv/bin/python -m pip install '.[browser]'`. For a compatible local Chrome DevTools Protocol (CDP) server, copy [browser.json](examples/browser.json) to a private location outside the workspace. Set the loopback HTTP endpoint and either an exact `target_url` or a `target_id`. The adapter requires one matching page. It refuses missing or ambiguous targets. It stays attached to that tab across navigation and clears the event buffer when the main frame navigates.
+
+```bash
+./run-web.sh --browser-config /path/to/browser.json
+```
+
+Open the private launch link. Choose **Task**, **Finish**, **Allow finish**, **Browser** and **Allow browser_diagnostics**. A preview never connects. The first permitted action attaches to the page. A changed launch configuration leaves earlier chats readable and blocks further requests in them until the original settings are restored.
+
+- `browser_diagnostics` reads console messages, exceptions, failed requests and HTTP errors. Filter with `kinds` using `console`, `exception`, `request_failed` or `http_error`. Pass the last `cursor` as `since`. The buffer holds 500 events. Each read returns up to 100. Use `operation: "clear"` alone to empty the buffer.
+- `browser_evaluate` additionally requires `"allow_evaluate": true` in the trusted launch file, adapter support and an explicit tool grant. It can execute JavaScript with the page's permissions. Optional `await_promise` defaults to false. The timeout defaults to 1,000 ms and may be set up to 10,000 ms. Timeouts cannot undo effects.
+- CDP strips credentials, queries and fragments from structured network URLs. Console text, exception messages and JavaScript results may still contain secrets and reach the model and saved history. Keep launch files and journals private.
+
+The [CLI example](examples/browser.modules.json) refers to the adjacent example configuration. Copy both files together and adjust the target before use.
+
+```bash
+./run-core.sh qwen4 --task --modules /path/to/browser.modules.json \
+  --allow-tool browser_diagnostics --allow-tool finish
+```
+
+A trusted local Python adapter can instead use `{"adapter":"module","path":"adapter.py","settings":{}}`. The path is relative to the JSON file. Its `create_adapter(settings)` must return an object implementing `describe`, `read`, `clear` and `close`. An optional `evaluate` method also requires the `evaluate` capability in `describe()`. These adapters execute inside the controller process with its full privileges.
+
+Use `PAVDESK_TEST_CDP=1 ./run-core.sh test` with Node.js, the Node `ws` package and the Python browser extra for the local HTTP/WebSocket fixture. It simulates CDP events and responses without opening a browser.
+
+### Private GUI
+
+Install Xvfb with XTEST support and the GUI extra. Use a disposable workspace and a vision-capable model.
+
+```bash
+uv pip install --python .venv/bin/python '.[gui]'
+./run-web.sh --workdir "$HOME/pavdesk-work"
+```
+
+Select **Task**, **Finish**, **Allow finish** and **GUI**. Grant only the actions you need. The [CLI example](examples/gui.modules.json) can launch, inspect and close an application with these grants.
+
+```bash
+./run-core.sh qwen4 --task --modules examples/gui.modules.json \
+  --workdir "$HOME/pavdesk-work" --allow-tool gui_start \
+  --allow-tool view_gui --allow-tool gui_close --allow-tool finish
+```
+
+- `gui_start` runs an arbitrary shell command with write access to the workspace. Each session has a private Xvfb display and isolated loopback network. It has no access to the desktop, GPU or host network.
+- `view_gui` captures the display. Grant `click`, `double_click`, `right_click`, `drag`, `type_text`, `press_key` and `hold_key` separately for interaction. Coordinates start at the top left. Text input accepts up to 64 printable characters per call.
+- The next model request receives the screenshot once. The web sidebar retains the last image sent to the model in memory. Click it to enlarge. Resetting context clears the preview and leaves the application running. Use `gui_close` to stop it. Screenshots and running applications do not survive a server restart.
+
+For local web apps, the bundled `pavlusha-browser` launcher uses Epiphany, gsettings, dbus-run-session and dbus-daemon. It creates a temporary profile. WebKit's nested sandbox is disabled inside the outer Bubblewrap sandbox. Use trusted local content only. Start the server and browser together in the same `gui_start` command so they share loopback.
+
+```bash
+python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/server.log 2>&1 &
+exec pavlusha-browser http://127.0.0.1:8000/
+```
+
+Run `PAVDESK_TEST_GUI=1 ./run-core.sh test` with xev and the browser dependencies for the display, input and local page tests.
+
+### Android 9
+
+Use a dedicated, trusted workspace and a disposable Android Virtual Device (AVD). The default image is Android TV 9 x86. The module controls its own headless emulator. It does not select physical devices. Only one conversation can use ports 5038, 5554 and 5555 at a time.
+
+Put the Android SDK in `.android-env/sdk/` inside the workspace, with command-line tools under `cmdline-tools/latest/`. AVD definitions live in `.android-env/avd/`. Copy [android9.json](examples/android9.json) outside the workspace. All three permissions default to false. Enable only the ones you need in the private copy.
+
+- `allow_network` grants Android commands the host network, including local services. SDK preparation and emulator control require this permission.
+- `allow_kvm` gives the emulator access to `/dev/kvm`. Starting the emulator requires both network and KVM access.
+- `allow_device_changes` permits extended `android_adb` commands including APK installation and arbitrary shell commands inside the emulator. Diagnostic commands include `get-state`, `get-serialno`, `shell getprop` and `logcat -d`. ADB server and transport management are blocked. Dedicated input tools have their own grants and can change the AVD independently.
+
+The SDK binaries run from a writable workspace. Anyone who can replace them can use the permissions granted to Android. Keep other writers and untrusted projects out of this workspace. Device logs, text and UI hierarchy may contain private data and enter saved history.
+
+```bash
+./run-web.sh --workdir "$HOME/pavdesk-work" --android-config /path/to/android9.json
+```
+
+Select **Task**, **Finish**, **Allow finish** and **Android 9**. Grant individual tools as needed. Preview shows launch permissions. Saved templates cannot raise them. A different Android configuration leaves existing conversations readable until the original configuration is restored.
+
+1. Run `android_check` for SDK, AVD and KVM readiness. Use `android_build_check` to locate java, javac and jlink, optionally with an absolute sandbox `java_home`. It does not build APKs.
+2. **Grant android_prepare only if you authorize accepting SDK licenses.** It runs the existing sdkmanager, downloads packages and creates the AVD if absent. Skip this step for a prepared environment.
+3. Run `android_start`, then poll `android_status` until `boot_completed` is true. Read `android_logs` for startup problems. Existing AVD locks are preserved.
+4. Inspect `android_view` with a vision model or read `android_hierarchy`. Use `android_tap_element` for a unique exact match by text, resource ID or content description. Other inputs are `android_tap`, `android_text` (limited printable ASCII) and `android_key` (including directional keys). Each successful input requests a fresh screenshot. A capture failure can follow a successful action. Screenshots go to the next model request and the web preview, outside saved history.
+5. Call `android_stop` to release both processes. Closing the agent also stops them. AVD files remain on disk.
+
+For CLI use, edit the settings in a private copy of [android9.modules.json](examples/android9.modules.json). This diagnostic example works without host networking.
+
+```bash
+./run-core.sh qwen4 --task --modules examples/android9.modules.json \
+  --workdir "$HOME/pavdesk-work" --allow-tool android_check --allow-tool finish
+```
+
+The optional integration test runs with `PAVDESK_TEST_ANDROID_SDK=/path/to/sdk ./run-core.sh test`. It copies the emulator, platform tools, command-line tools and Android TV 9 x86 image into temporary storage, creates a fresh AVD and runs it with KVM and host networking. It uses a scripted model backend.
+
+### Remaining upstream modules
+
+The upstream inventory contains 21 extension factories. PavDesk has its own Finish, adaptations of Project State, Interactive, Processes, GPU Shell, Orchestration, Programmatic, Collaboration, Browser, GUI, Android 9, Shell, Project Map, Reasoning Code, Loop Detection, Images, Draw.io, Office and Expert, plus Files derived from the shell helpers. Guidance and Count are PavDesk examples.
+
+- Recent Messages and Token Window carry data across resets. Both are deferred.
+
+## Module assembly
+
+The optional [pavdesk_modules](pavdesk_modules/assembly.py) package builds a request from the contributions of the selected modules. A [manifest](examples/chat.modules.json) lists Python factories in order and supplies their settings. **Load only trusted manifests and Python modules.** Factories and hooks run in the current process with its permissions. Tool authorization covers dispatched actions only.
+
+From a checkout with a running model server, try the [text example](examples/chat.modules.json) or [task example](examples/task.modules.json).
+
+```bash
+./run-web.sh --modules examples/chat.modules.json
+./run-core.sh qwen4 --modules examples/chat.modules.json
+./run-core.sh qwen4 --task --modules examples/task.modules.json --allow-tool count --allow-tool finish
+```
+
+The web server reads the manifest at launch. Each quick-start chat gets fresh instances of the launch modules. Configured chats use their own module selection. **View last prompt** shows their instructions and messages. Quick-start web chats and the default CLI use ChatLoop and never dispatch tools. The CLI's `--task` selects TaskLoop. Each `--allow-tool` grants permission by name, independently of which tools modules provide. Permissions default to deny, including task completion. The examples use local Python handlers for character counting and completion.
+
+```python
+from pavdesk_modules import load_modules
+from pavlusha_core import Agent, AllowTools, TaskLoop
+
+build = load_modules("examples/task.modules.json")
+agent = Agent(model, loop=TaskLoop(), assembly=build(), policy=AllowTools("count", "finish"))
+print(agent.chat("Count the characters in Pavlusha."))
+```
+
+Pass `assembly_factory=build` to `Conversations` for text chats. A standalone manifest contains only a `modules` array. Each entry names an importable `package.module:factory` and an optional `settings` object. Factories receive keyword arguments `settings` and `context`. The latter contains `config_dir`, the absolute directory holding the manifest. See [builtin.py](pavdesk_modules/builtin.py) for runnable examples. Existing Pavlusha modules need adaptation to the PavDesk contracts.
+
+### Write a module
+
+Each module has a unique identifier in `name` and a synchronous `on_event(event)` method. For an in-process module, pass an instance directly to `Assembly`.
+
+```python
+from pavdesk_modules import Assembly, Contribution
+from pavlusha_core import Agent
+
+class Guide:
+    name = "guide"
+
+    def on_event(self, event):
+        if event.kind == "session_started":
+            return Contribution(system_instructions="Explain unfamiliar terminology.")
+        if event.kind == "prepare_turn" and event.data["next_turn_id"] == 2:
+            return Contribution(system_instructions="Use concise explanations.")
+
+agent = Agent(model, assembly=Assembly([Guide()]))
+```
+
+The first event, `session_started`, requires a contribution. Later hooks may return a replacement contribution or `None` to keep the current one. Startup is lazy, before the first generation, reset or local commit. Events include the session ID, committed turn ID, context epoch and context boundary. Each module gets its own copy.
+
+| Event | When it runs |
+|---|---|
+| `prepare_turn` | Before each model call, including intermediate tool rounds. Data includes `structured` and `next_turn_id`. |
+| `turn_completed` | After a successful commit. `event.data["turn"]` is a detached `CompletedTurn`. |
+| `prepare_reset` | Before changing the context boundary. Any module with `reset_ready=False` blocks the reset. |
+| `context_reset` | After the new boundary is committed. Replace any module state that should expire. |
+
+System instructions and the special `prefix["instructions"]` entry join the system prompt. Other prefix entries follow the system message, before history. The module's `message` and `observations` follow the current request. Observations accept text or embedded PNG/JPEG data for compatible providers. Their lifetime is `next_request` (consumed after a successful generation) or `until_replaced`. Module contributions stay separate from saved turns. Context modes filter history only. Hooks are not replayed on restore. Modules may implement `restore(history)` to rebuild state from detached committed records before the first event.
+
+For a structured request, `tools` contributes declarations. An optional `allowed_tools` tuple restricts that module's own actions. An `exclusive` module temporarily hides all other actions, including directly registered tools. Duplicate names, conflicting exclusive owners and an empty structured action set fail before generation. The same turn snapshot determines action descriptions, JSON schema, validation and dispatch. A hook failure blocks further use of that assembly. An error after a commit leaves the committed turn or reset in storage.
+
 ## One loop per agent
 
 Choose the loop when you create the agent. It stays fixed for the lifetime of that instance. The `set_loop` method has been removed. For a different role, create a separate agent with its own context and, if you enable storage, its own directory.
@@ -170,15 +469,15 @@ agent = Agent(model, loop=TaskLoop(), tools=[count, finish],
 
 `AllowTools` checks names only. Use `allow_all` to permit every registered tool, or supply a synchronous callable to inspect individual arguments or ask for confirmation. The existing `allow=` keyword remains an alias for `policy=`. Supply only one.
 
-The runtime validates each action, passes a detached copy to the policy, and requires exactly `True` before recording a pending action or invoking the tool. A denial raises `AgentError`. A policy exception propagates without running the tool. Policies are configured per agent and are never restored from session data. They only govern calls through the dispatcher and provide no operating system isolation.
+The runtime validates each action, passes a detached copy to the policy, and requires exactly `True` before recording a pending action or invoking the tool. A denial raises `AgentError`. A policy exception propagates without running the tool. The core session contains no policy. The conversation manager rebuilds permissions from the saved profile. They only govern calls through the dispatcher and provide no operating system isolation.
 
 ## Current limitations
 
 - The prototype runs synchronously. Call `reset_context()` between messages. The default limit is 32 decisions per message. Background scheduling and automatic context window management are unavailable. The web server runs synchronous calls on a worker thread.
 - The runtime accepts PavDesk sessions. Import tools from `pavlusha_core.tools`, providers from `pavlusha_core.adapters`, and `ModelBackend` from `pavlusha_core.model_backend`. External Pavlusha task directories and third-party extension objects are unsupported.
-- Tools can return simple JSON results and signal task completion. Nested calls, model unloading, observations, and full Pavlusha module support are unavailable. If a tool raises an exception, `pending` blocks further execution. Check whether the operation took effect before starting another session.
+- Tools can return JSON results, pause or finish a task. Model unloading, tool-result observations, and full Pavlusha module support are unavailable. If a tool raises an exception, `pending` blocks further execution. Check whether the operation took effect before starting another session.
 - Restoring history does not resume a loop midway through an operation. The agent sends the selected projection to the configured model server.
 
 ## Source attribution
 
-The local web launcher checks, stream callbacks, provider contracts, HTTP and NInfer adapters, session journal, tool definitions and NInfer tests were adapted from Pavlusha 0.12.0, revision `d9f6b25d9b54a8f638c96d622567dc806aa9e50b`. The [original MIT notice](pavlusha_core/PAVLUSHA-LICENSE.txt) ships with the package. Changes to the upstream checkout do not affect this installation.
+The Android 9 controller and tests, private display controller, X11 helper, Epiphany launcher, browser diagnostics, CDP adapter, collaboration mailbox, Python tool client, process manager, child file transfer, project state model, workspace helpers, sandbox design, Office workers, Expert transport, diagram validation, code references, repetition detector, module contribution design, observation validation, local web launcher checks, stream callbacks, provider contracts, HTTP and NInfer adapters, session journal, tool definitions and NInfer tests were adapted from Pavlusha 0.12.0, revision `d9f6b25d9b54a8f638c96d622567dc806aa9e50b`. The [original MIT notice](pavlusha_core/PAVLUSHA-LICENSE.txt) ships with the package. Changes to the upstream checkout do not affect this installation.

@@ -1,12 +1,13 @@
 """Single-owner synchronous runtime. No workspace, shell or model server startup."""
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from threading import Lock
+from typing import Protocol
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
-from .types import AgentError
+from .types import AgentError, PostCommitError
 from .model_backend import ModelBackend, WorkerStreamInterrupted
 from .tools import (
     InvocationContext, Outcome, TurnView, freeze_tools, validate_controls,
@@ -19,8 +20,16 @@ from .storage import resolve_storage
 from .loops import ChatLoop, Generate, Generated, Invoke, Message, Reply, Result
 
 
+class TurnAssembly(Protocol):
+    def prepare(self, state, structured, tools) -> TurnView: ...
+    def accepted(self) -> None: ...
+    def check_reset(self, state) -> None: ...
+    def committed(self, state, turn: CompletedTurn | None) -> None: ...
+
+
 class Agent:
     def __init__(self, model: ModelBackend | None, *, loop=None, system="", tools=(),
+                 assembly: TurnAssembly | None = None,
                  policy: PermissionPolicy | None = None, allow=None,
                  storage=None, context: type[Context] | None = ChatContext,
                  history: type[History] = MemoryHistory, max_steps=32):
@@ -31,13 +40,15 @@ class Agent:
         self._history = history()
         self._policy = resolve_policy(policy, allow)
         self._lock = Lock()
+        self._closed = False
         self._storage_failed = False
         self.max_steps = max_steps
+        self._assembly = assembly
         self._tools = freeze_tools(tools)
         if len({t.name for t in self._tools}) != len(self._tools):
             raise AgentError("Duplicate tool")
-        if any(t.execution.release_model or t.accepts_tool_calls for t in self._tools):
-            raise AgentError("Model release and nested calls are unsupported")
+        if any(t.execution.release_model for t in self._tools):
+            raise AgentError("Model release is unsupported")
         self._state = dict(session_id=uuid4().hex, turn_id=0, context_epoch=0, context_start=0, pending=None)
         self._storage = resolve_storage(storage)
         if self._storage is not None:
@@ -95,12 +106,31 @@ class Agent:
             raise AgentError("Invalid session snapshot")
         if state["pending"] is not None:
             raise AgentError("Uncertain action, refusing to resume")
-        self._history.restore(state.pop("history"), state["turn_id"])
+        history = state.pop("history")
+        self._history.restore(history, state["turn_id"])
+        restore = getattr(self._assembly, "restore", None)
+        if restore is not None:
+            restore(history)
         self._state = state
+
+    def close(self):
+        """End this agent's lifetime, including resources held by extensions."""
+        if not self._lock.acquire(blocking=False):
+            raise AgentError("Agent is busy")
+        try:
+            self._closed = True
+            close = getattr(self._assembly, "close", None)
+            if close:
+                close()
+        finally:
+            self._lock.release()
 
     def _enter(self):
         if not self._lock.acquire(blocking=False):
             raise AgentError("Agent is busy")
+        if self._closed:
+            self._lock.release()
+            raise AgentError("Agent is closed")
         if self._storage_failed or self._state["pending"]:
             self._lock.release()
             raise AgentError("Uncertain action or storage failure, inspect before continuing")
@@ -115,10 +145,17 @@ class Agent:
             self._storage.save(snapshot, boundary, asdict(turn) if turn else None)
         self._state = state
         self._storage_failed = False
+        if self._assembly is not None and boundary != "before_action":
+            try:
+                self._assembly.committed(deepcopy(state), deepcopy(turn))
+            except Exception as exc:
+                raise PostCommitError(turn) from exc
 
     def reset_context(self):
         self._enter()
         try:
+            if self._assembly is not None:
+                self._assembly.check_reset(deepcopy(self._state))
             self._context = type(self._context)()
             self._publish(dict(self._state, context_start=self._state["turn_id"],
                                context_epoch=self._state["context_epoch"] + 1), "context_reset")
@@ -128,22 +165,31 @@ class Agent:
     def _generate(self, decision, incoming, observe, cancelled, request_start):
         if self.model is None:
             raise AgentError("Generation requires a model backend")
-        view = None
+        view = TurnView(self._tools)
+        if self._assembly is not None:
+            view = self._assembly.prepare(deepcopy(self._state), decision.structured, self._tools)
+            if any(t.execution.release_model for t in view.tools):
+                raise AgentError("Model release is unsupported")
         options = {}
-        instructions = [self.system, decision.instruction]
+        instructions = [self.system, decision.instruction, *view.system_instructions]
         if decision.structured:
-            view = TurnView(self._tools)
             options["response_format"] = view.response_format()
             instructions.extend(f"{t.name}: {t.description}" for t in view.tools)
 
         def read(after=0):
             return self._history.snapshot(max(self._state["context_start"], after))
 
-        messages = self._context.build(tuple(instructions), incoming, read, request_start)
+        messages = view.augment(self._context.build(tuple(instructions), incoming, read, request_start))
         if observe:
             observe("request", {"messages": deepcopy(messages)})
-        if observe or cancelled:
+        refresh = getattr(self._assembly, "refresh_requested", None)
+        interrupted = False
+        if observe or cancelled or refresh:
             def on_delta(channel, text):
+                nonlocal interrupted
+                if channel == "reasoning" and refresh and refresh():
+                    interrupted = True
+                    return False
                 if cancelled and cancelled():
                     return False
                 if observe:
@@ -151,39 +197,78 @@ class Agent:
             options.update(on_delta=on_delta, should_cancel=cancelled)
         if cancelled and cancelled():
             raise WorkerStreamInterrupted(None)
-        response = self.model.worker_completion(deepcopy(messages), **options)
+        try:
+            response = self.model.worker_completion(deepcopy(messages), **options)
+        except WorkerStreamInterrupted:
+            if not interrupted or (cancelled and cancelled()):
+                raise
+            return None
+        if interrupted and not (cancelled and cancelled()):
+            return None
         # Discard a late reply even if the backend ignored cancellation.
         if cancelled and cancelled():
             raise WorkerStreamInterrupted(response)
         if response.finish_reason == "length" or response.tool_calls or not response.content.strip():
             raise AgentError("Incomplete or unsupported model response")
+        if self._assembly is not None:
+            self._assembly.accepted()
         if observe:
             observe("usage", {name: getattr(response, name) for name in
                               ("prompt_tokens", "completion_tokens", "reasoning_tokens")})
-        return response, view
+        return response, view if decision.structured else None
 
-    def _invoke(self, view, action, response, cancelled):
-        if view is None or type(action) is not dict:
-            raise AgentError("Invocation requires a structured generation")
+    def _authorize(self, view, action):
+        if view is None or type(action) is not dict or type(action.get("action")) is not str:
+            raise AgentError("Invocation requires a structured action")
         tool = view.tool_for(action)
         Draft202012Validator(view.schema_for(tool)).validate(action)
         json.dumps(action, allow_nan=False)
         if self._policy(deepcopy(action)) is not True:
             raise AgentError("Tool not permitted: " + tool.name)
+        return tool
+
+    def _invoke(self, view, action, response, cancelled):
+        tool = self._authorize(view, action)
         state = self._state
         ctx = InvocationContext(state["session_id"], state["turn_id"] + 1,
-                                state["context_epoch"], asdict(response))
+                                state["context_epoch"], asdict(response), should_cancel=(lambda: cancelled()) if cancelled else None)
         if cancelled and cancelled():
             raise WorkerStreamInterrupted(response)
         self._publish(dict(state, pending=deepcopy(action)), "before_action")
-        outcome = view.invoke(action, ctx)
+        # Nested actions run inside the outer pending/commit boundary. Never
+        # hand the callback to the nested handler or reuse it after return.
+        active = True
+
+        def call_tool(nested):
+            if not active or (cancelled and cancelled()):
+                raise AgentError("Tool invocation ended")
+            target = self._authorize(view, nested)
+            if not target.programmatic or target.accepts_tool_calls or target.execution.release_model:
+                raise AgentError("Tool does not allow programmatic calls")
+            result = view.invoke(nested, ctx)
+            if (not isinstance(result, Outcome) or type(result.result) is not dict
+                    or result.controls or result.observations):
+                raise AgentError("Expected a JSON-only nested result")
+            json.dumps(result.result, allow_nan=False)
+            return deepcopy(result.result)
+
+        try:
+            outcome = view.invoke(action, replace(ctx, call_tool=call_tool) if tool.accepts_tool_calls else ctx)
+        finally:
+            active = False
         if not isinstance(outcome, Outcome) or type(outcome.result) is not dict or outcome.observations:
             raise AgentError("Expected a JSON-only Outcome")
         validate_controls(outcome.controls)
-        if any(c.kind != "stop" or not c.finished for c in outcome.controls):
-            raise AgentError("Only task completion is supported")
-        return Result(outcome.result, bool(outcome.controls),
-                      outcome.controls[0].reason if outcome.controls else "")
+        if any(c.kind != "pause" and not (c.kind == "stop" and c.finished) for c in outcome.controls):
+            raise AgentError("Only task completion and pause are supported")
+        control = outcome.controls[0] if outcome.controls else None
+        if control and control.finished:
+            guard = getattr(self._assembly, "authorize_finish", None)
+            denial = guard() if guard else None
+            if denial is not None:
+                return Result(denial, False, "")
+        return Result(outcome.result, bool(control and control.finished),
+                      control.reason if control else "", paused=bool(control and control.kind == "pause"))
 
     def _commit(self, user, response, *, action=None, result=None, reply=None):
         state = self._state
@@ -222,13 +307,20 @@ class Agent:
                 self._commit(incoming, response, reply=decision.text)
                 return decision.text
             if isinstance(decision, Generate) and response is None:
-                response, view = self._generate(decision, incoming, observe, cancelled, request_start)
+                generation = self._generate(decision, incoming, observe, cancelled, request_start)
+                if generation is None:
+                    # An extension requested an updated prompt. Keep the same input
+                    # and count this attempt against the normal loop limit.
+                    continue
+                response, view = generation
                 event = Generated(response.content)
             elif isinstance(decision, Invoke) and response is not None:
                 action = deepcopy(decision.action)
                 event = self._invoke(view, action, response, cancelled)
                 json.dumps(event.value, allow_nan=False)
                 self._commit(incoming, response, action=action, result=event)
+                if observe:
+                    observe("action_completed", {"action": action["action"], "result": asdict(event)})
                 incoming = None
                 response = view = None
             else:

@@ -1,0 +1,8 @@
+{
+  "modules": [
+    {"factory": "pavdesk_modules.project_state:create_extension", "settings": {"review_every": 10}},
+    {"factory": "pavdesk_modules.interactive:create_extension"},
+    {"factory": "pavdesk_modules.builtin:count"},
+    {"factory": "pavdesk_modules.workspace:loop_detection"}
+  ]
+}

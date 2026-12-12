@@ -1,0 +1,8 @@
+{
+  "modules": [
+    {"factory": "pavdesk_modules.workspace:filesystem"},
+    {"factory": "pavdesk_modules.processes:create_extension"},
+    {"factory": "pavdesk_modules.orchestration:create_extension"},
+    {"factory": "pavdesk_modules.builtin:finish"}
+  ]
+}

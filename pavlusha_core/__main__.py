@@ -43,19 +43,60 @@ def main():
     parser.add_argument("--url")
     parser.add_argument("--model")
     parser.add_argument("--storage")
+    parser.add_argument("--gpu-uuid", help="Full NVIDIA UUID for GPU Shell only")
+    parser.add_argument("--workdir", help="Dedicated folder for isolated workspace modules")
+    parser.add_argument("--modules", help="Trusted local module manifest")
+    parser.add_argument("--ninfer-snapshots", action="store_true", help="Exclusive NInfer server only. Save and restore KV around delegation.")
+    parser.add_argument("--task", action="store_true", help="Use structured actions with TaskLoop")
+    parser.add_argument("--allow-tool", action="append", default=[], help="Authorize a task tool by name")
     contexts = {"chat": ChatContext, "full": FullContext, "none": None}
     parser.add_argument("--context", choices=contexts, default="chat",
                         help="Working history policy (default: chat)")
     parser.add_argument("--backend", choices=["chat-completions", "ninfer"], default="chat-completions")
     args = parser.parse_args()
-    if not args.url and not args.model and not args.storage:
+    if args.gpu_uuid:
+        if not args.workdir:
+            parser.error("--gpu-uuid requires --workdir")
+        from pavdesk_modules.gpu_shell import devices
+        try:
+            devices(args.gpu_uuid)
+        except (OSError, ValueError):
+            parser.error("Provide the full UUID of an available NVIDIA GPU")
+    if args.allow_tool and not args.task:
+        parser.error("--allow-tool requires --task")
+    if args.task and not args.modules:
+        parser.error("--task requires --modules")
+    if not args.url and not args.model and not args.storage and not args.modules:
         return demo()
     if not args.url or not args.model:
         parser.error("Provide --url and --model")
     from .adapters import ChatProvider
     model = ChatProvider(args.url, args.model, os.getenv("PAVDESK_API_KEY", ""),
                          120, 0.3, 2048, backend=args.backend)
-    agent = Agent(model, storage=args.storage, context=contexts[args.context])
+    if args.ninfer_snapshots:
+        if not args.task or args.backend != "ninfer":
+            parser.error("--ninfer-snapshots requires --task and --backend ninfer")
+        model.ninfer_snapshots = True
+    assembly = None
+    if args.modules:
+        from pavdesk_modules import load_modules
+        assembly = load_modules(args.modules, workdir=args.workdir, storage=args.storage,
+                                backend=model, allow=args.allow_tool, gpu_uuid=args.gpu_uuid)()
+        if "gpu_shell" in assembly.names and not args.gpu_uuid:
+            parser.error("GPU Shell requires --gpu-uuid")
+        if "interactive" in assembly.names and args.context == "none":
+            parser.error("Interactive requires Chat or Full context")
+        if "project_state" in assembly.names and "finish" in assembly.names:
+            parser.error("Project State already provides finish")
+    agent = Agent(model, storage=args.storage, context=contexts[args.context], assembly=assembly,
+                  loop=TaskLoop() if args.task else None, policy=AllowTools(*args.allow_tool))
+    try:
+        console(agent)
+    finally:
+        agent.close()
+
+
+def console(agent):
     print("Type /reset to clear the working context or /exit to quit.")
     while True:
         try:

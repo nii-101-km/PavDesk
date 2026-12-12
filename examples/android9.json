@@ -1,0 +1,8 @@
+{
+  "env_dir": ".android-env",
+  "avd": "tv28",
+  "system_image": "system-images;android-28;android-tv;x86",
+  "allow_network": false,
+  "allow_kvm": false,
+  "allow_device_changes": false
+}

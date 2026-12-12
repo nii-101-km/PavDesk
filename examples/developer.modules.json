@@ -1,0 +1,10 @@
+{
+  "modules": [
+    {"factory": "pavdesk_modules.workspace:filesystem"},
+    {"factory": "pavdesk_modules.workspace:project_map", "settings": {"ignore_dirs": ["_runtime"]}},
+    {"factory": "pavdesk_modules.workspace:shell"},
+    {"factory": "pavdesk_modules.workspace:loop_detection"},
+    {"factory": "pavdesk_modules.workspace:reasoning_code"},
+    {"factory": "pavdesk_modules.builtin:finish"}
+  ]
+}

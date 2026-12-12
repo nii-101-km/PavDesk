@@ -19,6 +19,7 @@ class Result:
     value: dict
     finished: bool
     summary: str
+    paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,8 +55,8 @@ class TaskLoop:
     def step(self, event):
         if isinstance(event, Generated):
             return Invoke(json.loads(event.text))
-        if isinstance(event, Result) and event.finished:
+        if isinstance(event, Result) and (event.finished or event.paused):
             return Reply(event.summary)
         return Generate(structured=True, instruction=(
-            "Return one JSON action from the schema. Call finish with a summary when done."
+            "Return one JSON action from the current schema."
         ))

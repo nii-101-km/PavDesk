@@ -42,6 +42,7 @@ class InvocationContext:
     context_epoch: int
     response: dict
     call_tool: Callable[[dict], dict] | None = None
+    should_cancel: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,13 @@ def freeze_tools(declarations):
 @dataclass(frozen=True)
 class TurnView:
     tools: tuple[Tool, ...]
+    system_instructions: tuple[str, ...] = ()
+    prefix: tuple[dict, ...] = ()
+    messages: tuple[dict, ...] = ()
+
+    def augment(self, messages):
+        start = int(bool(messages) and messages[0]["role"] == "system")
+        return [*messages[:start], *self.prefix, *messages[start:], *self.messages]
 
     @staticmethod
     def schema_for(tool):
@@ -140,10 +148,11 @@ class TurnView:
         raise AgentError('function is unavailable in this turn: ' + str(action.get('action')))
 
 
-def declare(name, description, properties, required, invoke, *, execution=None):
+def declare(name, description, properties, required, invoke, *, execution=None, programmatic=False, accepts_tool_calls=False):
     arguments = {'type': 'object', 'properties': properties, 'required': list(required),
                  'additionalProperties': False}
-    return Tool(name, description, arguments, invoke, **({'execution': execution} if execution else {}))
+    return Tool(name, description, arguments, invoke, programmatic=programmatic, accepts_tool_calls=accepts_tool_calls,
+                **({'execution': execution} if execution else {}))
 
 
 TEXT = {'type': 'string', 'minLength': 1}
@@ -158,5 +167,5 @@ def finish_tool():
         return Outcome({"status": "finished", "summary": summary},
                        controls=(Control("stop", summary, finished=True),))
 
-    return declare("finish", "Finish the task and report what was done and verified.",
+    return declare("finish", "Call when done to finish the task and report what was done and verified.",
                    {"summary": TEXT}, ("summary",), finish)

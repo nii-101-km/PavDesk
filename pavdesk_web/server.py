@@ -4,14 +4,16 @@ from importlib.resources import files
 import json
 import secrets
 
+from pavdesk_config import CATALOG, ConfigError
 from pavlusha_core.types import AgentError
 
 
 def create_server(app, port=8766):
     """Adapted from the base Pavlusha web launcher's host and token checks."""
     token = secrets.token_urlsafe(32)
+    private = bool(app.configurator and (app.configurator.workspace or app.configurator.browser))
     assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-              "/style.css": ("style.css", "text/css")}
+              "/style.css": ("style.css", "text/css"), "/config.js": ("config.js", "text/javascript")}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -25,7 +27,7 @@ def create_server(app, port=8766):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+                             "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
             self.end_headers()
             try:
                 self.wfile.write(body)
@@ -44,11 +46,11 @@ def create_server(app, port=8766):
                 return self.reply(404, {})
             file, mime = assets[self.path]
             text = files("pavdesk_web").joinpath(file).read_text(encoding="utf-8")
-            self.reply(200, text.replace("__TOKEN__", token), mime)
+            self.reply(200, text.replace("__TOKEN__", "" if private else token), mime)
 
         def do_POST(self):
             if not self.allowed() or self.headers.get("X-PavDesk-Token") != token:
-                return self.reply(403, {"error": "Access denied. Reload the page."})
+                return self.reply(403, {"error": "Open the private link printed at launch." if private else "Access denied. Reload the page."})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 512000 or self.headers.get_content_type() != "application/json":
@@ -64,10 +66,28 @@ def create_server(app, port=8766):
                     if any(type(v) is not int for v in args.values()):
                         raise ValueError
                     return self.reply(200, app.snapshot(key, **args))
+                if self.path == "/api/image":
+                    return self.reply(200, app.image(key))
                 if self.path == "/api/context":
                     return self.reply(200, app.prompt(key))
+                config = app.configurator
+                if config and self.path == "/api/config":
+                    return self.reply(200, dict(initial=config.initial, current=app.profile(key),
+                                                modules=CATALOG, gpu=bool(config.workspace and config.workspace.gpu_uuid),
+                                                browser=bool(config.browser),
+                                                evaluate=bool(config.browser and config.browser.allow_evaluate),
+                                                workspace=config.workspace.root.name if config.workspace else None,
+                                                templates=config.templates.list()))
+                if config and self.path == "/api/preview":
+                    return self.reply(200, config.preview(data.get("profile")))
+                if config and self.path == "/api/save-template":
+                    config.templates.save(data.get("name"), data.get("profile"), replace=data.get("replace"))
+                    return self.reply(200, config.templates.list())
+                if config and self.path == "/api/delete-template":
+                    config.templates.delete(data.get("name"))
+                    return self.reply(200, config.templates.list())
                 if self.path == "/api/create":
-                    return self.reply(200, {"id": app.create()})
+                    return self.reply(200, {"id": app.create(profile=data.get("profile"))})
                 if self.path == "/api/rename":
                     app.rename(key, data.get("title"))
                 elif self.path == "/api/delete":
@@ -77,6 +97,8 @@ def create_server(app, port=8766):
                 else:
                     return self.reply(404, {})
                 self.reply(200, {})
+            except ConfigError as exc:
+                self.reply(400, {"error": str(exc)})
             except (AgentError, OSError):
                 self.reply(500, {"error": "Conversation unavailable. Check storage and server settings."})
             except RuntimeError as exc:
@@ -84,4 +106,6 @@ def create_server(app, port=8766):
             except (ValueError, RecursionError):
                 self.reply(400, {"error": "Invalid request."})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.launch_url = f"http://127.0.0.1:{server.server_port}/" + ("#" + token if private else "")
+    return server

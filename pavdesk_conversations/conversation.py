@@ -1,34 +1,59 @@
 """One text chat and its background generation worker."""
+from copy import deepcopy
 from threading import Condition, Event, Thread
 from time import monotonic
 
 from pavlusha_core import Agent, ChatContext, FullContext
 from pavlusha_core.model_backend import WorkerStreamInterrupted
+from pavlusha_core.types import PostCommitError
 
 POLICIES = {"chat": ChatContext, "full": FullContext, "none": None}
 
 
 class Conversation:
-    def __init__(self, backend, mode="chat", capacity=None, *, storage=None, condition=None, on_busy_change=None):
+    def __init__(self, backend, mode="chat", capacity=None, *, storage=None, assembly=None, agent=None, task=False,
+                 condition=None, on_busy_change=None):
         self.backend = backend
         self.mode = mode
         self.capacity = capacity
-        self.agent = Agent(backend, context=POLICIES[mode], storage=storage)
+        self.task = task
+        self.agent = agent if agent is not None else Agent(backend, context=POLICIES[mode], storage=storage, assembly=assembly)
         self.condition = condition or Condition()
         self.on_busy_change = on_busy_change
         self.version = 0
         state = self.agent.export_state()
         self.epoch = state["context_epoch"]
         self.cancel = None
+        self.project = None
+        self.last_image = None
+        self.image_version = 0
         self.turns = []
         for record in state["history"]:
             response = record["response"]
-            self.turns.append(dict(epoch=record["context_epoch"], user=record["user"],
-                                   answer=record["reply"], reasoning=response["reasoning_content"],
-                                   status="complete", prompt_tokens=response.get("prompt_tokens"),
-                                   completion_tokens=response.get("completion_tokens"),
-                                   reasoning_tokens=response.get("reasoning_tokens")))
+            if record["user"] is not None or not self.turns:
+                self.turns.append(dict(epoch=record["context_epoch"], user=record["user"], reasoning=""))
+            turn = self.turns[-1]
+            # A TaskLoop ends with a local Reply after the final tool round.
+            # It has no provider response and keeps the last generation's usage.
+            if response is None:
+                turn.update(answer=record["reply"] or "", status="waiting" if turn.get("status") == "waiting" else "complete")
+                continue
+            result = record.get("result") or {}
+            action = (record.get("action") or {}).get("action")
+            self._track_project(action, result.get("value", {}))
+            answer = result.get("summary") if task else record["reply"]
+            complete = result.get("finished") if task else True
+            status = "waiting" if result.get("paused") else "complete" if complete else "incomplete"
+            turn.update(answer=answer or "", status=status,
+                        reasoning=turn["reasoning"] + response["reasoning_content"],
+                        prompt_tokens=response.get("prompt_tokens"), completion_tokens=response.get("completion_tokens"),
+                        reasoning_tokens=response.get("reasoning_tokens"))
         self.messages = []
+
+    def _track_project(self, action, result):
+        if (action in ("project_init", "project_update", "project_review_complete")
+                and result.get("status") == "accepted"):
+            self.project = result["project_state"]
 
     def changed(self):
         self.version += 1
@@ -42,8 +67,13 @@ class Conversation:
             return dict(version=self.version, epoch=self.epoch, start=start, can_switch_mode=True, keeps_history=True,
                         turns=[dict(t) for t in self.turns[start:]], mode=self.mode,
                         busy=self.cancel is not None, stopping=bool(self.cancel and self.cancel.is_set()),
-                        backend=self.backend.backend_name, model=self.backend.model,
-                        capacity=self.capacity, message_count=len(self.messages))
+                        backend=self.backend.backend_name, model=self.backend.model, loop="task" if self.task else "chat",
+                        capacity=self.capacity, message_count=len(self.messages),
+                        image_version=self.image_version if self.last_image else 0,
+                        project=deepcopy(self.project), waiting=self.waiting())
+
+    def waiting(self):
+        return bool(self.turns and self.turns[-1]["epoch"] == self.epoch and self.turns[-1]["status"] == "waiting")
 
     def command(self, name, data):
         with self.condition:
@@ -61,7 +91,14 @@ class Conversation:
             elif name == "reset":
                 if "mode" in data and data["mode"] != self.mode:
                     raise ValueError("Mode changes use a separate endpoint")
-                self.agent.reset_context()
+                self.last_image = None
+                try:
+                    self.agent.reset_context()
+                except PostCommitError:
+                    self.messages = []
+                    self.epoch += 1
+                    self.changed()
+                    raise RuntimeError("Context reset completed, but a module failed. Check module settings.") from None
                 self.messages = []
                 self.epoch += 1
             elif name == "chat":
@@ -87,8 +124,22 @@ class Conversation:
             turn = self.turns[-1]
             if kind == "request":
                 self.messages = data["messages"]
-            elif kind in ("reasoning", "content"):
+                for message in self.messages:
+                    content = message.get("content")
+                    if isinstance(content, list):
+                        for part in content:
+                            if part.get("type") == "image_url":
+                                url = part["image_url"]["url"]
+                                if url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
+                                    self.last_image = url
+                                    self.image_version += 1
+            elif kind == "reasoning" or (kind == "content" and not self.task):
                 turn["reasoning" if kind == "reasoning" else "answer"] += data["text"]
+            elif kind == "action_completed":
+                result = data["result"]
+                self._track_project(data["action"], result["value"])
+                if result["paused"]:
+                    turn.update(status="waiting", answer=result["summary"])
             elif kind == "usage":
                 turn.update(data)
             self.changed()
@@ -98,9 +149,12 @@ class Conversation:
         result = dict(status="error", error="Generation failed. Check the model server and settings.")
         try:
             answer = self.agent.chat(text, on_event=self.observe, should_cancel=cancel.is_set)
-            result = dict(status="complete", answer=answer)
+            result = dict(status="waiting" if self.waiting() else "complete", answer=answer)
+        except PostCommitError as exc:
+            result = dict(status="complete", answer=exc.turn.reply,
+                          error="Reply recorded, but a module failed. Check module settings.")
         except WorkerStreamInterrupted:
-            result = dict(status="stopped")
+            result = dict(status="incomplete" if self.task else "stopped")
         except Exception as exc:
             # Do not expose provider error bodies or credentials in browser logs.
             result["error"] = f"{type(exc).__name__}. " + result["error"]

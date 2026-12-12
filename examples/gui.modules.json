@@ -1,0 +1,6 @@
+{
+  "modules": [
+    {"factory": "pavdesk_modules.gui:create_extension"},
+    {"factory": "pavdesk_modules.builtin:finish"}
+  ]
+}

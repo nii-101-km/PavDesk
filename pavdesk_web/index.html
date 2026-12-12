@@ -7,6 +7,7 @@
 <title>PavDesk · Chat</title>
 <link rel="stylesheet" href="/style.css">
 <script defer src="/app.js"></script>
+<script defer src="/config.js"></script>
 </head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -30,11 +31,28 @@
 <div class="heading">Conversations<button id="close" aria-label="Close panel">×</button></div>
 <section class="library">
 <button id="create" disabled>＋ New conversation</button>
+<button id="configure" hidden>Configure Pavlusha</button>
 <nav id="list" aria-label="Conversations"></nav>
 <div class="actions"><button id="rename" disabled>Rename</button><button id="delete" disabled>Delete</button></div>
 </section>
+<section id="last-image" hidden>
+<h2>Last image sent</h2>
+<button id="expand-image" aria-label="Enlarge last image"><img alt="Latest model input image"></button>
+</section>
+<section id="collaboration" hidden>
+<h2>Collaboration</h2>
+<button id="partner"></button>
+<div class="row">Finish votes <b id="votes"></b></div>
+<details><summary>Shared plan &amp; messages</summary><div id="shared"></div></details>
+</section>
+<section id="project" hidden>
+<h2>Project plan</h2>
+<div class="row">Closed items <b id="closed-items"></b></div>
+<ul id="work-items"></ul>
+</section>
 <section>
 <h2>Session</h2>
+<div class="row">Loop <b id="active-loop">—</b></div>
 <div class="row">Backend <b id="backend">—</b></div>
 <div class="row">Turns <b id="count">0</b></div>
 <label for="mode">Context mode</label>
@@ -71,6 +89,7 @@
 <form>
 <textarea id="input" placeholder="Message Pavlusha…" maxlength="32000" aria-label="Message Pavlusha" rows="2" required></textarea>
 <div class="bar"><svg><use href="#chip"/></svg><span id="model"></span>
+<button type="button" id="both" hidden>Send to both</button>
 <button type="submit" id="send" title="Send message" aria-label="Send message" disabled><svg><use href="#arrow"/></svg></button>
 <button type="button" id="stop" hidden>■ &nbsp;Stop</button></div>
 </form>
@@ -78,7 +97,51 @@
 </div>
 </section>
 </main>
+<dialog id="image-viewer"><div class="heading">Last image sent<button aria-label="Close image">×</button></div>
+<img alt="Latest model input image"></dialog>
 <dialog id="prompt"><div class="heading">Last prompt<button aria-label="Close">×</button></div><p>Messages passed to the model adapter.</p><pre></pre></dialog>
 <dialog id="confirm"><div class="heading" id="heading">Reset context?</div><p id="question"></p>
 <input id="name" aria-label="Conversation title" maxlength="100" hidden><div class="bar"><button id="cancel">Cancel</button><button id="accept">Reset context</button></div></dialog>
+<dialog id="builder" aria-labelledby="builder-heading">
+<div class="heading"><span id="builder-heading">Configure Pavlusha</span><button id="dismiss" aria-label="Close configuration">×</button></div>
+<p>Choose settings for a new conversation. Existing conversations stay unchanged.</p>
+<div class="profile-grid">
+<div class="settings">
+<label for="preset">Start from</label><select id="preset"></select>
+<h2>Model</h2>
+<div class="pair">
+<label>Backend<select id="cfg-backend"><option value="ninfer">NInfer</option><option value="chat-completions">Chat Completions</option></select></label>
+<label>Model name<input id="cfg-model" maxlength="256"></label>
+</div>
+<label>Server URL<input type="url" id="cfg-url" maxlength="1024"></label>
+<div class="pair">
+<label>Temperature<input id="cfg-temperature" type="number" step="0.05" min="0" max="2"></label>
+<label>Max output tokens<input id="cfg-max_tokens" type="number" min="1" max="1048576"></label>
+</div>
+<h2>Behavior</h2>
+<div class="pair">
+<label>Loop<select id="cfg-loop"><option value="chat">Chat</option><option value="task">Task</option></select></label>
+<label>Context<select id="cfg-context"><option value="chat">Chat</option><option value="full">Full</option><option value="none">No history</option></select></label>
+</div>
+<label>Base system prompt<textarea rows="3" maxlength="32000" id="cfg-system" placeholder="Describe Pavlusha’s role…"></textarea></label>
+<h2>Modules &amp; permissions</h2>
+<p id="workspace-info"></p><div id="module-list"></div>
+<p>Tool modules require Task. Only permitted actions can run. This profile uses the built-in catalog independently of the launch manifest.</p>
+</div>
+<div class="profile-summary">
+<h2>First request preview</h2>
+<div class="row">System prompt <b id="size"></b></div>
+<pre id="compiled"></pre>
+<div class="row">Tools <b id="tool-count"></b></div>
+<div id="compiled-tools"></div>
+<details id="schema-box"><summary>Response schema</summary><pre id="schema"></pre></details>
+<h2>Template</h2>
+<label for="preset-name">Name</label>
+<input id="preset-name" maxlength="80" placeholder="e.g. Technical writer">
+<div class="bar"><button id="save-preset">Save template</button><button id="remove-preset" hidden>Delete</button></div>
+<p id="preset-status" role="status"></p>
+</div>
+</div>
+<div class="bar profile-footer"><span id="config-error" role="alert"></span><button id="start-profile" disabled>Start conversation</button></div>
+</dialog>
 </body></html>

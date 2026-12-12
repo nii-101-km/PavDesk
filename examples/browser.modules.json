@@ -1,0 +1,6 @@
+{
+  "modules": [
+    {"factory": "pavdesk_modules.browser:create_extension", "settings": {"config": "browser.json"}},
+    {"factory": "pavdesk_modules.builtin:finish"}
+  ]
+}

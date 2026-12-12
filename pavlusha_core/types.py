@@ -7,6 +7,13 @@ class AgentError(RuntimeError):
     """The runtime could not complete an operation."""
 
 
+class PostCommitError(AgentError):
+    """The operation succeeded before a listener failed. Do not retry it."""
+    def __init__(self, turn):
+        super().__init__("Module failed after the operation was committed")
+        self.turn = turn
+
+
 @dataclass
 class ProviderTurn:
     content: str

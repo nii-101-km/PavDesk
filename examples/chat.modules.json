@@ -1,0 +1,8 @@
+{
+  "modules": [
+    {
+      "factory": "pavdesk_modules.builtin:guidance",
+      "settings": {"instructions": "Give concise answers in the user's language."}
+    }
+  ]
+}
