@@ -6,32 +6,36 @@ from threading import Lock
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
-from pavlusha_agent.core import AgentError
-from pavlusha_agent.extensions import (
-    Contribution, EventHost, InvocationContext, Outcome, TurnView, validate_controls,
+from .types import AgentError
+from .model_backend import ModelBackend
+from .tools import (
+    InvocationContext, Outcome, TurnView, freeze_tools, validate_controls,
 )
+from .context import ChatContext, CompletedTurn, Context, RequestContext
+from .permissions import PermissionPolicy, resolve_policy
 from .storage import resolve_storage
 
 from .loops import ChatLoop, Generate, Generated, Invoke, Message, Reply, Result
 
 
 class Agent:
-    def __init__(self, model, *, loop=None, system="", tools=(), allow=None,
-                 storage=None, max_steps=32):
+    def __init__(self, model: ModelBackend | None, *, loop=None, system="", tools=(),
+                 policy: PermissionPolicy | None = None, allow=None,
+                 storage=None, context: type[Context] | None = ChatContext, max_steps=32):
         self.model = model
         self.system = system
         self._loop = loop if loop is not None else ChatLoop()
-        self._allow = allow
+        self._context = (RequestContext if context is None else context)()
+        self._policy = resolve_policy(policy, allow)
         self._lock = Lock()
         self._storage_failed = False
         self.max_steps = max_steps
-        self._tools = EventHost._freeze(Contribution(tools=tuple(tools))).tools
+        self._tools = freeze_tools(tools)
         if len({t.name for t in self._tools}) != len(self._tools):
             raise AgentError("Duplicate tool")
         if any(t.execution.release_model or t.accepts_tool_calls for t in self._tools):
             raise AgentError("Model release and nested calls are unsupported")
-        self._state = dict(session_id=uuid4().hex, turn_id=0, context_epoch=0,
-                           history=[], pending=None)
+        self._state = dict(session_id=uuid4().hex, turn_id=0, context_epoch=0, pending=None)
         self._storage = resolve_storage(storage)
         if self._storage is not None:
             snapshot = self._storage.load()
@@ -40,7 +44,7 @@ class Agent:
 
     @property
     def state(self):
-        return deepcopy(self._state)
+        return dict(deepcopy(self._state), history=self._context.snapshot())
 
     def export_state(self):
         self._enter()
@@ -61,22 +65,13 @@ class Agent:
 
     def _restore(self, snapshot):
         state = deepcopy(snapshot)
-        if (not isinstance(state, dict) or state.keys() != self._state.keys()
+        if (not isinstance(state, dict) or state.keys() != self._state.keys() | {"history"}
                 or not isinstance(state["session_id"], str) or not state["session_id"]
-                or any(type(state[k]) is not int or state[k] < 0 for k in ("turn_id", "context_epoch"))
-                or not isinstance(state["history"], list)):
+                or any(type(state[k]) is not int or state[k] < 0 for k in ("turn_id", "context_epoch"))):
             raise AgentError("Invalid session snapshot")
         if state["pending"] is not None:
             raise AgentError("Uncertain action, refusing to resume")
-        first = state["turn_id"] - len(state["history"]) + 1
-        if first < 1:
-            raise AgentError("Invalid session cursor")
-        for number, record in enumerate(state["history"], first):
-            if (not isinstance(record, dict) or record.get("turn_id") != number
-                    or not isinstance(record.get("messages"), list)
-                    or any(not isinstance(m, dict) or m.get("role") not in ("assistant", "user")
-                           or not isinstance(m.get("content"), str) for m in record["messages"])):
-                raise AgentError("Invalid session history")
+        self._context.restore(state.pop("history"), state["turn_id"])
         self._state = state
 
     def _enter(self):
@@ -87,35 +82,37 @@ class Agent:
             raise AgentError("Uncertain action or storage failure, inspect before continuing")
 
     def _publish(self, state, boundary, turn=None):
+        # A failed hook or write may have partially committed. Fail closed.
+        self._storage_failed = True
+        if turn is not None:
+            self._context.record(deepcopy(turn))
+        elif boundary == "context_reset":
+            self._context.reset()
         if self._storage is not None:
-            # A failed write may have reached disk. Block further operations.
-            self._storage_failed = True
-            self._storage.save(deepcopy(state), boundary, deepcopy(turn))
-            self._storage_failed = False
+            snapshot = dict(deepcopy(state), history=self._context.snapshot())
+            self._storage.save(snapshot, boundary, asdict(turn) if turn else None)
         self._state = state
+        self._storage_failed = False
 
     def reset_context(self):
         self._enter()
         try:
-            self._publish(dict(self._state, history=[],
+            self._publish(dict(self._state,
                                context_epoch=self._state["context_epoch"] + 1), "context_reset")
         finally:
             self._lock.release()
 
     def _generate(self, decision, incoming):
-        state = self._state
+        if self.model is None:
+            raise AgentError("Generation requires a model backend")
         view = None
         options = {}
         instructions = [self.system, decision.instruction]
         if decision.structured:
-            view = TurnView((), (), self._tools, None)
+            view = TurnView(self._tools)
             options["response_format"] = view.response_format()
             instructions.extend(f"{t.name}: {t.description}" for t in view.tools)
-        system = "\n\n".join(filter(None, instructions))
-        messages = [{"role": "system", "content": system}] if system else []
-        for record in state["history"]:
-            messages.extend(record["messages"])
-        messages.extend(incoming)
+        messages = self._context.build(tuple(instructions), incoming)
         response = self.model.worker_completion(deepcopy(messages), **options)
         if response.finish_reason == "length" or response.tool_calls or not response.content.strip():
             raise AgentError("Incomplete or unsupported model response")
@@ -127,7 +124,7 @@ class Agent:
         tool = view.tool_for(action)
         Draft202012Validator(view.schema_for(tool)).validate(action)
         json.dumps(action, allow_nan=False)
-        if self._allow is None or self._allow(deepcopy(action)) is not True:
+        if self._policy(deepcopy(action)) is not True:
             raise AgentError("Tool not permitted: " + tool.name)
         state = self._state
         ctx = InvocationContext(state["session_id"], state["turn_id"] + 1,
@@ -142,15 +139,13 @@ class Agent:
         return Result(outcome.result, bool(outcome.controls),
                       outcome.controls[0].reason if outcome.controls else "")
 
-    def _commit(self, messages, response=None, action=None, result=None):
+    def _commit(self, user, response, *, action=None, result=None, reply=None):
         state = self._state
         number = state["turn_id"] + 1
-        turn = dict(turn_id=number, context_epoch=state["context_epoch"],
-                    response=asdict(response) if response else None, action=action,
-                    result=asdict(result) if result else None)
-        history = state["history"] + [dict(turn_id=number, messages=messages)]
-        self._publish(dict(state, history=history, turn_id=number, pending=None),
-                      "turn_completed", turn)
+        turn = CompletedTurn(number, state["context_epoch"], user,
+                             asdict(response) if response else None, action,
+                             asdict(result) if result else None, reply)
+        self._publish(dict(state, turn_id=number, pending=None), "turn_completed", turn)
 
     def chat(self, text):
         if not text.strip():
@@ -159,29 +154,29 @@ class Agent:
         try:
             return self._drive(text)
         finally:
-            self._lock.release()
+            try:
+                self._context.end_request()
+            finally:
+                self._lock.release()
 
     def _drive(self, text):
         event = Message(text)
-        incoming = [{"role": "user", "content": text}]
+        incoming = text
         response = view = None
         for _ in range(self.max_steps):
             decision = self._loop.step(deepcopy(event))
             if isinstance(decision, Reply):
-                self._commit(incoming + [{"role": "assistant", "content": decision.text}], response)
+                self._commit(incoming, response, reply=decision.text)
                 return decision.text
             if isinstance(decision, Generate) and response is None:
                 response, view = self._generate(decision, incoming)
                 event = Generated(response.content)
             elif isinstance(decision, Invoke) and response is not None:
-                event = self._invoke(view, decision.action, response)
-                messages = incoming + [
-                    {"role": "assistant", "content": response.content},
-                    {"role": "user", "content": "RESULT:\n" + json.dumps(
-                        event.value, ensure_ascii=False, allow_nan=False)},
-                ]
-                self._commit(messages, response, decision.action, event)
-                incoming = []
+                action = deepcopy(decision.action)
+                event = self._invoke(view, action, response)
+                json.dumps(event.value, allow_nan=False)
+                self._commit(incoming, response, action=action, result=event)
+                incoming = None
                 response = view = None
             else:
                 raise AgentError("Invalid loop transition")

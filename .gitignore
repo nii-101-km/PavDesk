@@ -8,3 +8,8 @@ __pycache__/
 
 # Local conversations and model responses
 pavdesk-v1/
+
+# Python build outputs
+build/
+dist/
+*.egg-info/

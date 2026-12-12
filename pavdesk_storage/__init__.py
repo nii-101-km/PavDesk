@@ -1,7 +1,7 @@
 """Optional PavDesk conversation storage using Pavlusha's v1 journal."""
 from pathlib import Path
 
-from pavlusha_agent.session import Session
+from .session import Session
 
 
 class JsonStorage:

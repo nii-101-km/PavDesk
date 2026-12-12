@@ -2,12 +2,10 @@
 import argparse
 import os
 
-from pavlusha_agent.core import ProviderTurn
-from pavlusha_agent.extensions import Event, Outcome
-from pavlusha_modules.finish import Finish
-from pavlusha_modules.util import declare
+from .types import ProviderTurn
+from .tools import Outcome, finish_tool, declare
 
-from . import Agent, TaskLoop
+from . import Agent, AllowTools, ChatContext, FullContext, TaskLoop
 
 
 def demo():
@@ -30,10 +28,10 @@ def demo():
         print(f"  count({args['text']}) → {size}")
         return Outcome({"count": size})
 
-    finish = Finish().on_event(Event("session_started", "demo", 0, 0)).tools[0]
+    finish = finish_tool()
     tool = declare("count", "Count characters", {"text": {"type": "string"}}, ("text",), count)
     agent = Agent(model, loop=TaskLoop(), tools=[tool, finish],
-                  allow=lambda a: a["action"] in {"count", "finish"})
+                  policy=AllowTools("count", "finish"))
     print("Offline demo with scripted model responses")
     for message in ["Hello!", "How many letters are in Pavlusha?", "What did we just do?"]:
         print(f"> {message}")
@@ -45,16 +43,19 @@ def main():
     parser.add_argument("--url")
     parser.add_argument("--model")
     parser.add_argument("--storage")
+    contexts = {"chat": ChatContext, "full": FullContext, "none": None}
+    parser.add_argument("--context", choices=contexts, default="chat",
+                        help="Working history policy (default: chat)")
     parser.add_argument("--backend", choices=["chat-completions", "ninfer"], default="chat-completions")
     args = parser.parse_args()
     if not args.url and not args.model and not args.storage:
         return demo()
     if not args.url or not args.model:
         parser.error("Provide --url and --model")
-    from pavlusha_agent.adapters import ChatProvider
+    from .adapters import ChatProvider
     model = ChatProvider(args.url, args.model, os.getenv("PAVDESK_API_KEY", ""),
                          120, 0.3, 2048, backend=args.backend)
-    agent = Agent(model, storage=args.storage)
+    agent = Agent(model, storage=args.storage, context=contexts[args.context])
     print("Type /reset to clear the working context or /exit to quit.")
     while True:
         try:
@@ -65,6 +66,7 @@ def main():
             return
         if text == "/reset":
             agent.reset_context()
+            print("Working context cleared.")
         elif text:
             print(agent.chat(text))
 

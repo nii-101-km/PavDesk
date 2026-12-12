@@ -5,10 +5,8 @@ import unittest
 from unittest.mock import patch
 
 from jsonschema import ValidationError
-from pavlusha_agent.core import AgentError, ProviderTurn
-from pavlusha_agent.extensions import Event, Outcome
-from pavlusha_modules.finish import Finish
-from pavlusha_modules.util import declare, TEXT
+from pavlusha_core.types import AgentError, ProviderTurn
+from pavlusha_core.tools import Outcome, finish_tool, declare, TEXT
 from pavlusha_core import Agent, TaskLoop, Reply
 
 
@@ -35,7 +33,7 @@ class CoreTests(unittest.TestCase):
             return Outcome({"echo": args["text"]})
 
         self.echo = declare("echo", "Echo", {"text": TEXT}, ("text",), echo)
-        self.finish = Finish().on_event(Event("session_started", "test", 0, 0)).tools[0]
+        self.finish = finish_tool()
 
     def test_text_without_tools_or_task(self):
         model = Script("hi", "again")
@@ -63,6 +61,12 @@ class CoreTests(unittest.TestCase):
             def step(self, event):
                 return Reply(event.text.upper())
         self.assertEqual(Agent(None, loop=Local()).chat("hi"), "HI")
+
+    def test_generation_requires_backend(self):
+        agent = Agent(None)
+        with self.assertRaisesRegex(AgentError, "model backend"):
+            agent.chat("hello")
+        self.assertEqual(agent.state["history"], [])
 
     def test_denial_and_bad_action_never_execute(self):
         for text, error in [(ACTION, AgentError), ('{"action":"echo"}', ValidationError),
@@ -161,7 +165,7 @@ class CoreTests(unittest.TestCase):
 
     def test_json_compatibility_both_directions(self):
         from pathlib import Path
-        from pavlusha_agent.session import Session
+        from pavdesk_storage.session import Session
         from pavdesk_storage import JsonStorage
         with TemporaryDirectory() as root:
             directory = Path(root) / "pavdesk-v1"
@@ -186,7 +190,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.effects, ["abc"])
 
     def test_ninfer_adapter_without_network(self):
-        from pavlusha_agent.adapters import ChatProvider
+        from pavlusha_core.adapters import ChatProvider
         provider = ChatProvider("http://localhost/v1", "demo", "", 10, 0.1, 200, backend="ninfer")
         body = {"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]}
         with patch("urllib.request.urlopen", return_value=BytesIO(json.dumps(body).encode())) as send:
