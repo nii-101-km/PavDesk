@@ -13,6 +13,7 @@ from uuid import uuid4
 from pavdesk_memory import MemoryStore
 from pavdesk_memory.budget import Budget
 from .conversation import Conversation, POLICIES
+from .security import Security
 
 
 def _title(value):
@@ -49,10 +50,11 @@ class _Entry:
 
 class Conversations:
     def __init__(self, backend, mode="chat", capacity=None, *, storage=None, assembly_factory=None, configurator=None,
-                 meta_backend=None, meta_budget=None, sleep_idle=None):
+                 meta_backend=None, meta_budget=None, sleep_idle=None, isolate_meta=False):
         if mode not in POLICIES:
             raise ValueError("Unknown context mode")
         self.configurator = configurator
+        self._workspace = configurator.workspace if configurator else None
         self._assembly_factory = assembly_factory
         self.backend = backend
         self.mode = mode
@@ -61,6 +63,7 @@ class Conversations:
         self._entries = {}
         self._revision = 0
         self._closed = False
+        self.isolate_meta = isolate_meta
         self.has_meta = meta_backend is not None
         self._maintenance = None
         self.scheduler = None
@@ -74,6 +77,7 @@ class Conversations:
             if self._root:
                 self._restore()
             else:
+                self.security = Security(None, self._workspace)
                 self.memory = MemoryStore()
             if not self._entries:
                 self.create()
@@ -107,8 +111,21 @@ class Conversations:
         for key in self._entries:
             self._maintenance.scopes["chat:" + key] = self.memory.scope("chat:" + key)
         self.activity = Activity(self.memory, self._maintenance.scopes, self.list)
+        from pavdesk_modules import gpu_shell, resources, workspace
+        from pavdesk_meta.settings import OPTIONAL_TOOLS
+        context = {"workspace": self.security.meta_workspace}
+        factories = [resources.web_get]
+        if self.security.meta_workspace:
+            factories.extend((workspace.filesystem, workspace.shell, gpu_shell.create_extension, resources.device_shell))
+        extras = [tool for factory in factories for tool in factory(settings={}, context=context).contribution.tools
+                  if tool.name in OPTIONAL_TOOLS]
+
+        def permitted(name):
+            return self.security.meta(name) and self._meta_settings["tools"].get(name, True)
+
         agent = build_agent(backend, self._maintenance, self.list, self._history, storage=directory,
-                            budget=budget, activity=self.activity)
+                            budget=budget, activity=self.activity, tool_filter=permitted, extra_tools=extras,
+                            isolated=self.isolate_meta)
         chat = Conversation(backend, capacity=self.capacity, agent=agent, task=True, budget=budget, trace=True, activity=self.activity,
                             condition=self._condition, on_busy_change=self._meta_activity, before_generation=self._before_generation)
         self._entries["meta"] = _Entry("MetaPavlusha", 0, chat, directory)
@@ -138,6 +155,22 @@ class Conversations:
                                             data.get("offset", 0), data.get("query", ""))
             raise ValueError("Invalid system view")
 
+    def security_view(self):
+        with self._condition:
+            return dict(settings=self.security.settings, persistent=self._root is not None,
+                        workspace=self._workspace.root.name if self._workspace else None,
+                        gpu=bool(self._workspace and self._workspace.gpu_uuid),
+                        devices=list(self._workspace.devices) if self._workspace else [],
+                        meta=self.has_meta, sleep=self.scheduler is not None, isolated=self.isolate_meta)
+
+    def configure_security(self, settings, previous):
+        with self._condition:
+            self._check_open()
+            if any(entry.chat.cancel is not None for entry in self._entries.values()):
+                raise RuntimeError("Wait for active chats to finish before changing security settings.")
+            self.security.save(settings, previous)
+            self._changed()
+
     def configure_meta(self, value):
         from pavdesk_meta.settings import provider, save, validate
         with self._condition:
@@ -166,6 +199,7 @@ class Conversations:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError("Conversation directory already in use.") from None
+        self.security = Security(self._root, self._workspace)
         self.memory = MemoryStore(self._root)
         for directory in self._root.iterdir():
             if not re.fullmatch("[0-9a-f]{32}", directory.name) or directory.is_symlink():
@@ -218,9 +252,9 @@ class Conversations:
             memory = {"global": self.memory.scope("global"), "conversation": self.memory.scope("chat:" + key)}
             if restoring:
                 agent = self.configurator.restore(params, storage=directory, workspace_id=workspace_id,
-                                                  collaboration=mailbox, memory=memory, budget=budget)
+                                                  collaboration=mailbox, memory=memory, budget=budget, tool_filter=self.security.ordinary)
             else:
-                agent = self.configurator.build(params, storage=directory, collaboration=mailbox, memory=memory, budget=budget)
+                agent = self.configurator.build(params, storage=directory, collaboration=mailbox, memory=memory, budget=budget, tool_filter=self.security.ordinary)
             same_model = all(profile[k] == self.configurator.initial[k] for k in ("backend", "model", "url"))
             return Conversation(agent.model, mode, self.capacity if same_model else None, agent=agent,
                                 task=profile["loop"] == "task", budget=budget, condition=self._condition, on_busy_change=self._activity, before_generation=self._before_generation)
@@ -426,6 +460,7 @@ class Conversations:
             if key == "meta":
                 state["can_switch_mode"] = False
                 state["meta_settings"] = deepcopy(self._meta_settings)
+                state["meta_blocked"] = [name for name in self._meta_settings["tools"] if not self.security.meta(name)]
                 state["log_unavailable"] = self.activity.unavailable
             profile = entry.profile
             if self.scheduler and self.scheduler.enabled(key):

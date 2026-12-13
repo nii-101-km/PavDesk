@@ -62,6 +62,14 @@ def create_server(app, port=8766):
                 key = data.get("id")
                 if key is not None and not isinstance(key, str):
                     raise ValueError
+                if self.path == "/api/security":
+                    return self.reply(200, app.security_view())
+                if self.path == "/api/security-save":
+                    try:
+                        app.configure_security(data.get("settings"), data.get("previous"))
+                    except ValueError as exc:
+                        return self.reply(400, {"error": str(exc)})
+                    return self.reply(200, {})
                 if self.path == "/api/state":
                     args = {k: data[k] for k in ("after", "known", "epoch", "revision") if k in data}
                     if any(type(v) is not int for v in args.values()):
@@ -77,12 +85,15 @@ def create_server(app, port=8766):
                 if config and self.path == "/api/config":
                     return self.reply(200, dict(initial=config.initial, current=app.profile(key),
                                                 modules=CATALOG, gpu=bool(config.workspace and config.workspace.gpu_uuid),
+                                                blocked=[name for spec in CATALOG.values() for name in spec["tools"]
+                                                         if not app.security.ordinary(name)],
+                                                devices=bool(config.workspace and config.workspace.devices),
                                                 browser=bool(config.browser),
                                                 evaluate=bool(config.browser and config.browser.allow_evaluate),
                                                 workspace=config.workspace.root.name if config.workspace else None,
                                                 templates=config.templates.list()))
                 if config and self.path == "/api/preview":
-                    return self.reply(200, config.preview(data.get("profile")))
+                    return self.reply(200, config.preview(data.get("profile"), tool_filter=app.security.ordinary))
                 if config and self.path == "/api/save-template":
                     config.templates.save(data.get("name"), data.get("profile"), replace=data.get("replace"))
                     return self.reply(200, config.templates.list())

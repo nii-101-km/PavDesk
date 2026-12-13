@@ -74,7 +74,8 @@ def _freeze(value):
 
 class Assembly:
     """One instance per agent. A contribution replaces the module's previous one."""
-    def __init__(self, modules, *, budget=None):
+    def __init__(self, modules, *, budget=None, tool_filter=None):
+        self.tool_filter = tool_filter
         self.budget = budget
         self._modules = {}
         self._parts = {}
@@ -204,4 +205,6 @@ class Assembly:
                 content = [{"type": "text", "text": label}, *item.parts()] if item.image else label + item.text
                 messages.append({"role": "user", "content": content})
         validate_observations(tuple(observations))
+        if self.tool_filter is not None:
+            active = [tool for tool in active if self.tool_filter(tool.name)]
         return TurnView(tuple(active) if structured else (), tuple(instructions), tuple(prefix), tuple(messages))

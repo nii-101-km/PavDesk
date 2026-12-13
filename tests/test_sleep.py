@@ -124,6 +124,32 @@ class SleepTests(unittest.TestCase):
             self.assertEqual(scope.core(), dict(version=1, content="keep"))
             self.assertEqual(len(scope.browse()), 1)
 
+    def test_fragment_roles_preserve_serialized_offsets(self):
+        from pavdesk_meta.sleep import prepare
+
+        messages = [{"role": "user", "content": 'Сад "Липа"\n'},
+                    {"role": "assistant", "content": "lookup"},
+                    {"role": "user", "content": "RESULT:\n42"}]
+        agent = Mock()
+        agent.read_history.return_value = [dict(turn_id=1, user=messages[0]["content"], messages=messages)]
+        text = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+        for size in (1, 23, len(text) - 1):
+            point = dict(through_turn=0, partial=0)
+            parts = {}
+            copied = ""
+            for offset in range(0, len(text), size):
+                batch = prepare(agent, Mock(), point, characters=size)
+                for item in batch.history:
+                    self.assertEqual(item["offset"], len(copied))
+                    copied += item["text"]
+                    parts.setdefault(item["role"], "")
+                    parts[item["role"]] += item["text"]
+                self.assertEqual(copied, text[:offset + size])
+                point.update(through_turn=batch.through, partial=batch.partial)
+            self.assertEqual(point, dict(through_turn=1, partial=0))
+            self.assertEqual(list(parts), ["user", "assistant", "tool_result"])
+            self.assertIn("RESULT", parts["tool_result"])
+
     def test_partial_turn_resumes_from_disk(self):
         self.meta.worker_completion.side_effect = [proposal("part one"), reply("not JSON")]
         with TemporaryDirectory() as root:
@@ -139,6 +165,7 @@ class SleepTests(unittest.TestCase):
                 data = json.loads(self.meta.worker_completion.call_args.args[0][-1]["content"])
                 self.assertEqual(data["previous_core"], "part one")
                 self.assertEqual(data["history"][0]["offset"], 6000)
+                self.assertEqual(data["history"][0]["role"], "user")
                 self.assertIn("tail", data["history"][0]["text"])
                 self.assertEqual(len(app.snapshot(key)["sleep"]["recent"]), 2)
             with self.app(storage=root) as app:

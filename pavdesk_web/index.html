@@ -34,6 +34,7 @@
 <button id="create" disabled>＋ New conversation</button>
 <button id="configure" hidden>Configure Pavlusha</button>
 <button id="configure-meta" hidden>Configure MetaPavlusha</button>
+<button id="open-security" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6q0 6 8 10 8-4 8-10V6Z"/><path d="m9 12 2 2 4-5"/></svg>Security</button>
 <nav id="list" aria-label="Conversations"></nav>
 <div class="actions"><button id="rename" disabled>Rename</button><button id="delete" disabled>Delete</button></div>
 </section>
@@ -133,6 +134,63 @@
 <dialog id="prompt"><div class="heading">Last prompt<button aria-label="Close">×</button></div><p>Messages passed to the model adapter.</p><pre></pre></dialog>
 <dialog id="confirm"><div class="heading" id="heading">Reset context?</div><p id="question"></p>
 <input id="name" aria-label="Conversation title" maxlength="100" hidden><div class="bar"><button id="cancel">Cancel</button><button id="accept">Reset context</button></div></dialog>
+<template id="resource-template">
+<details class="sandbox-panel">
+<summary>Sandbox · Resource access</summary>
+<label><span>Network<small>Internet and local services, including this computer. Web GET and authorized shells can send data off this computer.</small></span><input id="sandbox-network" type="checkbox" role="switch"></label>
+<p id="sandbox-project"></p>
+<div id="sandbox-controls" hidden>
+<label for="sandbox-mode">Folder isolation</label>
+<select id="sandbox-mode">
+<option value="all">Whole workspace · read and write</option>
+<option value="read">Whole workspace · read only</option>
+<option value="selected">Selected folders only</option>
+</select>
+<div id="sandbox-folders" hidden>
+<p>Enter one existing folder per line, relative to the workspace. All unlisted paths are hidden. Leave both lists empty to hide the whole workspace.</p>
+<div class="folder-pair">
+<div><label for="sandbox-ro">Read only</label><textarea id="sandbox-ro" rows="3" placeholder="docs"></textarea></div>
+<div><label for="sandbox-rw">Read and write</label><textarea id="sandbox-rw" rows="3" placeholder="src"></textarea></div>
+</div>
+</div>
+<p id="sandbox-android">Android tools require full workspace access.</p>
+<label><span>Run programs<small>Allow command execution via enabled tools. Includes Shell, GPU Shell and Device Shell.</small></span><input id="sandbox-programs" type="checkbox" role="switch"></label>
+<label><span>GPU Shell<small id="sandbox-gpu-info">Use the device selected at launch.</small></span><input id="sandbox-gpu" type="checkbox" role="switch"></label>
+<details class="device-list"><summary>Devices</summary>
+<p>Choose which devices Device Shell can use. Add devices at launch with --device. A command can control the selected device.</p>
+<div id="sandbox-devices"></div></details>
+<p>Applies to new commands. Restart PavDesk to stop older processes and GUI sessions. Past messages may still contain file data.</p>
+</div>
+</details>
+</template>
+<dialog id="security" aria-labelledby="security-title">
+<form id="security-form">
+<div class="heading"><span id="security-title">Security</span><button type="button" id="security-close" aria-label="Close security">×</button></div>
+<p id="security-scope"></p>
+<div id="security-groups" hidden>
+<fieldset>
+<legend>Pavlusha</legend>
+<p>Set limits for all chats. Grant individual tools in Configure Pavlusha.</p>
+<label><span>Workspace tools<small>Files, commands, processes, GUI, Android and other workspace tools.</small></span><input type="checkbox" name="workspace" role="switch"></label>
+<div id="ordinary-resources"></div>
+<label><span>Browser tools<small>Inspect or interact with the browser configured at launch.</small></span><input type="checkbox" name="browser" role="switch"></label>
+<label><span>Memory lookup<small>List, search and read notes. Published cores still enter local chats.</small></span><input type="checkbox" name="memory" role="switch"></label>
+</fieldset>
+<fieldset>
+<legend>MetaPavlusha</legend>
+<p id="security-isolation"></p>
+<p id="security-meta-status"></p>
+<div id="meta-resources"></div>
+<label><span>Conversation history<small>List chats and read or search their saved messages.</small></span><input type="checkbox" name="history" role="switch"></label>
+<label><span>Manage notes<small>Create, edit, archive, restore or delete notes.</small></span><input type="checkbox" name="notes" role="switch"></label>
+<label><span>Publish memory cores<small>Prepare, validate and publish shared and individual cores.</small></span><input type="checkbox" name="publish" role="switch"></label>
+</fieldset>
+<p class="security-note">Tool switches leave automatic context, saved data and background sleep unchanged.</p>
+</div>
+<p id="security-error" role="alert"></p>
+<div class="bar"><button id="security-cancel" type="button">Cancel</button><button id="security-save" disabled>Save changes</button></div>
+</form>
+</dialog>
 <dialog id="meta-config" aria-labelledby="meta-heading">
 <form id="meta-form">
 <div class="heading"><span id="meta-heading">Configure MetaPavlusha</span><button type="button" id="meta-close" aria-label="Close settings">×</button></div>
@@ -141,6 +199,10 @@
 <section><h2>System chat</h2><div id="chat-generation"></div></section>
 <section><h2>Background sleep</h2><div id="sleep-generation"></div></section>
 </div>
+<details id="meta-tool-panel"><summary>Optional chat tools</summary>
+<p>Grant each tool separately. Security limits still apply. Sleep never receives these tools. Tool inputs and results may enter saved history.</p>
+<div id="meta-tools"></div>
+</details>
 <h2>History per sleep pass</h2>
 <div class="pair">
 <label>Max steps<input name="sleep.steps" type="number" min="1" max="256" required></label>

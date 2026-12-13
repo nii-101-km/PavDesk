@@ -170,7 +170,7 @@ class Scheduler:
             app._condition.release()
             try:
                 result = propose(model, batch, app._maintenance, self.cancel.is_set,
-                                 self_review=key == "meta", metrics=metrics)
+                                 self_review=key == "meta", metrics=metrics, isolated=app.isolate_meta)
                 metrics["seconds"] = round(monotonic() - started, 2)
             finally:
                 app._condition.acquire()

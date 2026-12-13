@@ -85,7 +85,7 @@ def office(*, settings, context):
 def shell(*, settings, context):
     if settings:
         raise ValueError("Shell takes no settings")
-    tool = declare("shell", "Run Bash in /work. Files persist. No network, GPU or KVM. Timeout in seconds.",
+    tool = declare("shell", "Run Bash in /work under the current folder and network policy. No GPU or KVM. Timeout in seconds.",
                    {"command": TEXT, "timeout": dict(POSITIVE, maximum=120)}, ("command",), _workspace(context).shell, programmatic=True)
     return StaticModule("shell", Contribution(tools=(tool,), system_instructions=(
         "Use python3. Each command starts fresh. Check exit_code and timed_out. "

@@ -5,6 +5,7 @@ from threading import Condition, Event, Thread
 from time import monotonic
 
 from pavdesk_memory.budget import BudgetReached
+from pavdesk_modules.isolated import SandboxError
 from pavlusha_core import Agent, ChatContext, FullContext
 from pavlusha_core.model_backend import ProviderContextOverflow, WorkerStreamInterrupted
 from pavlusha_core.types import PostCommitError
@@ -181,6 +182,8 @@ class Conversation:
             result = dict(status="incomplete", error="Model context full. Shorten the request and retry.")
             if self.activity:
                 self.budget.overflow()
+        except SandboxError:
+            result = dict(status="error", error="Isolated task failed. Check Bubblewrap and the model response.")
         except BudgetReached as exc:
             result = dict(status="incomplete", error=str(exc))
         except WorkerStreamInterrupted:

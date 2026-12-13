@@ -37,6 +37,44 @@ The browser client and Python server are optional. Use **New conversation**, **R
 
 The public Python API is `agent.chat(text, on_event=observer, should_cancel=predicate)`. Both callbacks are optional. The observer receives `(kind, data)` synchronously for request messages, reasoning and content fragments, usage and committed tool actions (`action_completed` carries the action name, a copy of the call and a detached result). Keep observers fast. Cancellation raises `WorkerStreamInterrupted`. The original non-streaming CLI does not depend on the web package.
 
+## Security
+
+Open **Security** in the sidebar to restrict tool groups across existing and future chats. Tool groups start enabled to preserve existing permissions. Network access starts off for both agents. Turning a group back on restores only the access allowed by the launch settings and each chat's profile. Save while foreground chats are idle. Settings live in `security.json` in the conversation storage directory. With `--memory` they last until shutdown.
+
+- **Pavlusha** controls workspace tools (including commands, GUI and Android), browser tools and memory lookup. Use **Configure Pavlusha** to grant individual tools for a new conversation. A blocked tool stays in the saved profile but is unavailable for direct and nested calls.
+- **MetaPavlusha** controls history listing and search, note changes and core publication in the system chat. The agent can still read notes, cores and activity. To pause background history processing and private memory updates, use **Memory maintenance → Pause all**.
+
+Tool switches do not stop running jobs, remove saved data or disable automatic prompt contributions such as Project Map and pinned cores.
+
+### Sandbox · Bubblewrap
+
+Open **Security → Pavlusha** or **Security → MetaPavlusha**, then expand **Sandbox · Resource access**. Each agent has its own **Network** switch for both the internet and local services, including services on this computer. A network-enabled tool can send data to other machines. The switch leaves the configured model connection and the browser diagnostics adapter alone.
+
+For web access without command execution, enable **Network** and grant only `web_get` among the external tools. For an ordinary chat, select **Web GET** and allow `web_get` in **Configure Pavlusha**. For the system chat, select `web_get` in **Configure MetaPavlusha → Optional chat tools**. This works without a workspace. Web GET makes one HTTP(S) GET request in a separate sandbox, without browser cookies, automatic redirects or workspace mounts. It returns up to 16,000 bytes of text. Treat responses as untrusted.
+
+Start with `--workdir DIR` to configure folders and command execution. MetaPavlusha starts with no visible folders, programs, GPU or devices. Its optional tools start disabled and apply only to foreground requests. Background maintenance keeps its single action. Ordinary chats retain their existing workspace defaults. Without a workspace, network preferences are saved separately.
+
+Rules belong to the current workspace and storage directory. A different or recreated workspace starts with the defaults. The base Linux sandbox stays active in every mode. There is no fallback to unrestricted host commands.
+
+| Folder isolation | What a new workspace command sees |
+|---|---|
+| Whole workspace · read and write | The launch directory at `/work`. Tools that request a read-only mount still get one. This is the ordinary chat default. |
+| Whole workspace · read only | All project files, mounted read-only. |
+| Selected folders only | Enter existing relative paths such as `docs` under **Read only** and `src` under **Read and write**, one per line. Both lists empty gives an empty read-only workspace. |
+
+A selected directory includes its descendants. Select narrower subfolders to exclude private siblings. Up to 64 disjoint directories are supported. Symbolic links in the selected paths, absolute paths and dot segments are rejected. The launcher opens each component without following links and passes directory descriptors to Bubblewrap (`--bind-fd` and `--ro-bind-fd`). Missing directories or unsupported mounts fail closed. Keep sensitive data, linked copies and host service sockets outside exposed trees. The sandbox also provides system runtimes, read-only system files, a private temporary directory and the resources required by the selected tool.
+
+- **Run programs** controls command tools such as Shell, GPU Shell, Device Shell, process launch and Python execution. A shell can access everything mounted in its sandbox even when individual file tools are off.
+- **Network** shares the host network with authorized Shell, GPU Shell and Device Shell calls. Processes, GUI and the Python execution sandbox retain their private networks. The switch also gates Expert, browser JavaScript and networked Android actions. Android requires full workspace access and its own launch permissions.
+- **GPU Shell** requires a GPU chosen with `--gpu-uuid`, **Run programs** and the `shell_gpu` tool.
+- **Devices** lists paths supplied at startup, for example `--device /dev/video0`. Repeat the flag for additional devices. Supported paths are `/dev/videoN`, `/dev/ttyUSBN`, `/dev/ttyACMN` and `/dev/kvm`. Select a device, enable **Run programs** and grant `device_shell`. Each command gets one selected device. Access follows the device path, which can refer to different hardware after reconnecting.
+
+Changes apply to new commands. Restart PavDesk to dispose of existing processes and GUI sessions before relying on tighter rules. Earlier outputs and Project Map data may still appear in context. Use a fresh chat for a clean start. Browser integrations, the model server, trusted Python extensions and the PavDesk process itself are outside the workspace sandbox.
+
+### MetaPavlusha isolation
+
+The web launcher uses a separate Bubblewrap worker for each system chat request and sleep pass. It needs Linux, `/usr/bin/bwrap`, working user namespaces and `/usr/bin/python3`. The worker runs the task loop and builds the chat context. It has a private network namespace, no workspace or database mounts and no API credentials. PavDesk exchanges JSON with it, calls the configured model, checks tool schemas and permissions, runs approved tools and saves completed steps. The worker receives selected text, including tool results, so the history and memory permissions still matter. Failure to launch the worker stops the request. The Python API defaults to in-process execution. Pass `isolate_meta=True` to `Conversations` to enable the same isolation.
+
 ## Configure Pavlusha
 
 Choose **Configure Pavlusha** in the sidebar to prepare a new conversation. Start from the launch defaults, a configured conversation or a saved template. The **New conversation** shortcut keeps the original launch settings and optional trusted `--modules` manifest.
@@ -93,7 +131,7 @@ The pinned system conversation has three views.
 - **Activity** pages through completed maintenance, manual memory operations, system context resets and errors. Expand an entry for its details and available usage. MetaPavlusha can call `activity_read` to answer questions about its work. The log stays outside model prompts until requested. Earlier sleep reports appear after upgrading. Manual operation logging begins with this version.
 - **Memory** is a read-only browser for the global, system and per-conversation scopes. Select a scope to inspect its latest published core and browse nested notes. Search matches literal text in titles and content, including archived descendants. The published version may differ from the version pinned in a running conversation.
 
-- Ask MetaPavlusha to create, edit, move, link, archive or restore notes. It can inspect older versions, revert edits and soft-delete leaves. Ordinary profiles cannot grant themselves these tools. The system chat has no shell, workspace tools, Project Map or Project State.
+- Ask MetaPavlusha to create, edit, move, link, archive or restore notes. It can inspect older versions, revert edits and soft-delete leaves. Ordinary profiles cannot grant themselves these tools. The system chat can optionally use Web GET, file and shell tools. Project Map and Project State remain unavailable.
 - MetaPavlusha can list conversations, read committed messages and tool results, and search them by literal text. It can edit global notes, its own notes and notes for an individual conversation. Use **Activity** for a summary and expand **Operations** in archived exchanges for full tool calls and results. Completed changes survive a later interruption.
 - **Privacy:** conversation titles, retrieved history, drafts and results can enter the system transcript. Deleting the source chat does not remove copies in the system transcript or shared notes. The transcript lives under `meta/` in the storage directory unless you use `--memory`. Disabling the system chat does not erase notes or published cores.
 - Notes and published cores are separate. For example, ask “Read the global core, preserve its contents and publish an updated version adding my preference for short replies.” The agent can use `context_read`, `context_prepare`, `context_validate` and `context_commit`. Publication checks the base version and size again. One draft per scope stays in RAM until replaced, committed or shut down. The web launcher currently limits each published core to 2,048 UTF-8 bytes. The Python maintenance interface accepts a custom token counter.
@@ -143,6 +181,14 @@ Omit `storage` for an in-memory collection. The manager starts with one empty co
 ## Chat with a model
 
 If NInfer is already serving `qwen4-35b-a3b` at `http://127.0.0.1:8080/v1`, run `./run-core.sh qwen4`. This shortcut connects to the running server through the bundled NInfer adapter. It does not start or stop the server. No tools or session storage are enabled by default.
+
+For Qwen4 on NInfer, you can add these flags to the **model server** launch command to cap the host context cache at 25% of total RAM or 16 GiB, whichever is smaller.
+
+```text
+--host-cache-mib auto --host-cache-percent 25 --host-cache-max-mib 16384
+```
+
+NInfer calculates the budget at startup after loading the model. Available memory and reserves can reduce it further. For example, a 32 GiB machine allows at most 8 GiB for this cache. To leave more memory for other applications, adjust `--host-cache-reserve-mib` to suit the machine. A large reserve can leave no room for caching. Check the server's startup log for the actual budget.
 
 Start a compatible model server, then supply its base URL and model name. For example, to use NInfer with the values in `MODEL_URL` and `MODEL_NAME`, run
 
@@ -231,7 +277,9 @@ Profiles cannot choose a host path. Templates are reusable in the workspace sele
 |---|---|
 | Files | `list_directory`, numbered `read_file`, regex `find_text`, create-only `write_file` and single-match `replace_text`. Paths are relative to the workspace. Text files use UTF-8 and a 2 MB limit. |
 | Project Map | Python file and symbol ranges using the standard library AST. Up to 500 files and approximately 16,000 characters, refreshed on the first request after a reset. Set `ignore_dirs` as a JSON list or comma-separated names in the UI. No source code runs during indexing. |
-| Shell | `shell` executes Bash with write access to the whole workspace. Default timeout is 60 seconds, maximum 120. Combined output over 24,000 bytes is withheld. No GPU, KVM or host network. |
+| Web GET | `web_get` reads one HTTP(S) text response with **Network** enabled. |
+| Device Shell | `device_shell` runs Bash with one authorized device. |
+| Shell | `shell` executes Bash with the configured workspace mounts. Default timeout is 60 seconds, maximum 120. Combined output over 24,000 bytes is withheld. No GPU or KVM. Host networking is off by default. |
 | Programmatic | `execute_program` runs Python with full workspace write access and optional tool calls. |
 | Processes | `process_start`, `process_status`, `process_logs` and `process_stop` manage foreground commands across turns. |
 | GPU Shell | `shell_gpu` grants arbitrary workspace commands access to one launch-selected NVIDIA compute device. |
@@ -247,7 +295,7 @@ Profiles cannot choose a host path. Templates are reusable in the workspace sele
 
 File content, map entries, command output and previews can reach the configured model. **Allow shell**, **Allow process_start**, **Allow execute_program**, **Allow gui_start** and **Allow shell_gpu** each grant arbitrary commands in the sandbox, including deletion and replacement of workspace files, regardless of individual Files permissions. Grants apply to every invocation. There is no interactive approval dialog. Do not mount folders containing secrets or untrusted links to important data. The sandbox exposes system directories read-only, including `/etc`. It does not impose disk, CPU or memory quotas.
 
-The Linux worker requires `/usr/bin/bwrap`, user namespaces and `/usr/bin/python3`. It starts with a cleared environment, private temporary directory and isolated network by default. Android can explicitly share the host network. Missing sandbox support returns an error without executing on the host. A failed or timed-out operation may have changed files. Inspect them before retrying. The expert HTTP client runs separately from the shell sandbox.
+The Linux worker requires `/usr/bin/bwrap`, user namespaces and `/usr/bin/python3`. It starts with a cleared environment, private temporary directory and isolated network by default. Authorized shells, Web GET and Android can share the host network. Missing sandbox support returns an error without executing on the host. A failed or timed-out operation may have changed files. Inspect them before retrying. The expert HTTP client runs separately from the shell sandbox.
 
 Example CLI run with the [developer manifest](examples/developer.modules.json) and explicitly granted actions
 

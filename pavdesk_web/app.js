@@ -424,7 +424,19 @@ for (const mode of ['chat', 'sleep']) {
     <label>Timeout (seconds)<input name="${mode}.timeout" type="number" required min="1" max="3600"></label>`;
 }
 $('configure-meta').onclick = () => {
+  $('meta-tools').replaceChildren();
+  for (const [name, enabled] of Object.entries(state.meta_settings.tools)) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.name = 'tools.' + name;
+    input.checked = enabled;
+    label.append(input, ' ' + name);
+    if (state.meta_blocked.includes(name)) label.append(' (blocked by Security)');
+    $('meta-tools').append(label);
+  }
   for (const [section, fields] of Object.entries(state.meta_settings)) {
+    if (section === 'tools') continue;
     for (const [name, value] of Object.entries(fields)) {
       metaForm.elements.namedItem(section+'.'+name).value = value;
     }
@@ -436,9 +448,13 @@ $('configure-meta').onclick = () => {
 $('meta-close').onclick = () => $('meta-config').close();
 metaForm.onsubmit = async event => {
   event.preventDefault();
-  const settings = {chat:{}, sleep:{}, budget:{}};
+  const settings = {chat:{}, sleep:{}, budget:{}, tools:{}};
+  for (const input of $('meta-tools').querySelectorAll('input')) {
+    settings.tools[input.name.slice(6)] = input.checked;
+  }
   for (const [key, value] of new FormData(metaForm)) {
     const [section, name] = key.split('.');
+    if (section === 'tools') continue;
     settings[section][name] = name === 'effort' ? value : Number(value);
   }
   $('meta-save').disabled = true;
@@ -450,3 +466,135 @@ metaForm.onsubmit = async event => {
 };
 controls();
 poll();
+
+{
+  const dialog = $('security');
+  const form = $('security-form');
+  const save = $('security-save');
+  const fields = [...form.querySelectorAll('input[name]')];
+  let previous, saving = false, gpuAvailable = false;
+  const panels = ['ordinary', 'meta'].map(agent => {
+    const meta = agent === 'meta';
+    const panel = $('resource-template').content.firstElementChild.cloneNode(true);
+    const prefix = meta ? 'meta-' : '';
+    panel.id = prefix + 'sandbox-panel';
+    for (const node of panel.querySelectorAll('[id]')) node.id = prefix + node.id;
+    for (const label of panel.querySelectorAll('[for]')) label.htmlFor = prefix + label.htmlFor;
+    $(agent + '-resources').append(panel);
+    const get = name => $(prefix + 'sandbox-' + name);
+    const key = meta ? 'meta_sandbox' : 'sandbox';
+    const network = meta ? 'meta_network' : 'network';
+    const lines = id => get(id).value.split('\n').map(s => s.trim()).filter(Boolean);
+    function load(data) {
+      const policy = data.settings[key];
+      get('controls').hidden = !policy;
+      get('network').checked = policy ? policy.shell_network : data.settings[network];
+      get('project').textContent = policy ? 'Workspace · ' + data.workspace :
+        'Web GET is available without a workspace. Start with --workdir DIR for folders and programs.';
+      if (!policy) return;
+      get('mode').value = policy.mode;
+      get('ro').value = policy.read_only.join('\n');
+      get('rw').value = policy.read_write.join('\n');
+      get('programs').checked = policy.programs;
+      get('gpu').checked = gpuAvailable && policy.gpu;
+      get('gpu-info').textContent = gpuAvailable ? 'Use the GPU selected at launch.' :
+        'Select a GPU at launch with --gpu-uuid.';
+      get('devices').replaceChildren();
+      for (const device of new Set([...data.devices, ...policy.devices])) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.setAttribute('role','switch');
+        input.value = device;
+        input.checked = policy.devices.includes(device);
+        label.append(device + (data.devices.includes(device) ? '' : ' (unavailable)'), input);
+        get('devices').append(label);
+      }
+    }
+    function read(settings) {
+      if (!previous?.[key]) {
+        settings[network] = get('network').checked;
+        return;
+      }
+      settings[key] = {mode:get('mode').value, read_only:lines('ro'), read_write:lines('rw'),
+        shell_network:get('network').checked, gpu:gpuAvailable ? get('gpu').checked : previous[key].gpu,
+        programs:get('programs').checked,
+        devices:[...get('devices').querySelectorAll('input:checked')].map(node => node.value)};
+    }
+    function refresh() {
+      get('folders').hidden = get('mode').value !== 'selected';
+      get('android').hidden = meta || get('mode').value === 'all';
+      for (const control of panel.querySelectorAll('select,textarea,input')) {
+        control.disabled = saving || (control === get('gpu') && !gpuAvailable) ||
+          (control.checked === false && control.closest('.device-list') && !availableDevices.includes(control.value));
+      }
+    }
+    return {read, load, refresh};
+  });
+  let availableDevices = [];
+  function readSecurity() {
+    const settings = Object.fromEntries(fields.map(field => [field.name, field.checked]));
+    for (const panel of panels) panel.read(settings);
+    return settings;
+  }
+  function refreshSecurity() {
+    const current = readSecurity();
+    save.disabled = saving || !previous || Object.keys(current).every(key =>
+      JSON.stringify(current[key]) === JSON.stringify(previous[key]));
+    for (const panel of panels) panel.refresh();
+    for (const field of fields) field.disabled = saving;
+    $('security-close').disabled = $('security-cancel').disabled = saving;
+  }
+  $('open-security').onclick = async () => {
+    previous = null;
+    $('security-groups').hidden = true;
+    $('security-error').textContent = '';
+    $('security-scope').textContent = 'Loading settings…';
+    refreshSecurity();
+    dialog.showModal();
+    $('open-security').disabled = true;
+    try {
+      const data = await api('security');
+      previous = data.settings;
+      gpuAvailable = data.gpu;
+      availableDevices = data.devices;
+      for (const panel of panels) panel.load(data);
+      $('security-isolation').textContent = data.isolated ?
+        'Bubblewrap · Approved tools run separately. Sleep has no access to these resources.' :
+        'In-process agent · Bubblewrap isolation is off for this server.';
+      for (const field of fields) field.checked = previous[field.name];
+      $('security-scope').textContent = data.persistent ?
+        'Applies to current and future chats in this storage directory.' :
+        'Applies to all chats until this server stops.';
+      $('security-meta-status').textContent = data.meta ?
+        'Notes and activity remain readable.' + (data.sleep ? ' Sleep can still process history and update private memory.' : '') :
+        'System chat is off. These limits apply when it is enabled.';
+      $('security-groups').hidden = false;
+      refreshSecurity();
+    } catch (error) {
+      $('security-scope').textContent = '';
+      $('security-error').textContent = error.message;
+    } finally {
+      $('open-security').disabled = false;
+    }
+  };
+  form.oninput = form.onchange = refreshSecurity;
+  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  $('security-close').onclick = $('security-cancel').onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const settings = readSecurity();
+    saving = true;
+    refreshSecurity();
+    try {
+      await api('security-save', {settings, previous});
+      dialog.close();
+    } catch (error) {
+      $('security-error').textContent = error.message;
+    } finally {
+      saving = false;
+      refreshSecurity();
+    }
+  };
+}

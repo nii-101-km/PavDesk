@@ -107,7 +107,9 @@ class MetaConversationTests(unittest.TestCase):
                 self.assertNotIn("New shared note", str(app.prompt(old)))
                 new = app.create()
                 ask(app, new)
-                self.assertEqual(app.prompt(new)[1]["content"].splitlines()[-1], "New shared note")
+                first = app.prompt(new)[0]
+                self.assertEqual(first["role"], "user")
+                self.assertEqual(first["content"].splitlines()[-1], "New shared note")
                 ask(app, old)
                 self.assertNotIn("New shared note", str(app.prompt(old)))
                 app.memory.scope("chat:" + old).publish("Only old chat", 0)

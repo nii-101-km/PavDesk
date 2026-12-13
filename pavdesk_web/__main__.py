@@ -25,6 +25,7 @@ def main():
                             help="MetaPavlusha " + field.replace("_", " ") + " (0 disables)")
     parser.add_argument("--android-config", type=Path, help="Trusted Android SDK, AVD and permission settings")
     parser.add_argument("--browser-config", type=Path, help="Trusted configuration for one selected browser page")
+    parser.add_argument("--device", action="append", default=[], help="Allow a camera, serial or KVM device for selection in Security. Repeatable.")
     parser.add_argument("--gpu-uuid", help="Full NVIDIA UUID for GPU Shell only")
     parser.add_argument("--workdir", help="Dedicated folder for isolated workspace modules")
     parser.add_argument("--modules", type=Path, help="Trusted local module manifest for quick-start chats")
@@ -49,6 +50,15 @@ def main():
         parser.error("MetaPavlusha thresholds require --meta")
     if args.meta and not local_model(args.url):
         parser.error("--meta requires a loopback model URL")
+    if args.device:
+        if not args.workdir:
+            parser.error("--device requires --workdir")
+        from pavdesk_modules.resources import check_device
+        try:
+            for name in args.device:
+                check_device(name)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.gpu_uuid:
         if not args.workdir:
             parser.error("--gpu-uuid requires --workdir")
@@ -64,19 +74,19 @@ def main():
     except AgentError:
         capacity = None
     storage = None if args.memory else args.storage
-    factory = None
-    if args.modules:
-        from pavdesk_modules import load_modules
-        factory = load_modules(args.modules, workdir=args.workdir, storage=storage)
     initial = defaults(backend=args.backend, url=args.url, model=args.model, context=args.context)
     configurator = Configurator(initial, api_key=model.api_key, storage=storage, workdir=args.workdir,
                                 gpu_uuid=args.gpu_uuid, browser_config=args.browser_config,
-                                android_config=args.android_config)
+                                android_config=args.android_config, devices=args.device)
+    factory = None
+    if args.modules:
+        from pavdesk_modules import load_modules
+        factory = load_modules(args.modules, workspace=configurator.workspace)
     meta = (ChatProvider(args.url, args.model, model.api_key, 120, 0.3, 2048, backend=args.backend)
             if args.meta else None)
     with (Conversations(model, args.context, capacity, storage=storage, assembly_factory=factory,
                         configurator=configurator, meta_backend=meta, meta_budget=meta_budget,
-                        sleep_idle=args.sleep_idle) as app,
+                        sleep_idle=args.sleep_idle, isolate_meta=True) as app,
           create_server(app, args.port) as server):
         print("Conversations in memory" if storage is None else f"Saving conversations to {storage}", flush=True)
         if args.workdir or args.browser_config or args.meta:

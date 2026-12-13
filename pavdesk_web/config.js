@@ -86,6 +86,8 @@
         if (tool === 'browser_evaluate' && !catalog.evaluate) {
           permission.disabled = true;
           permission.parentElement.append(' (disabled at launch)');
+        } else if (catalog.blocked.includes(tool)) {
+          permission.parentElement.append(' (blocked by Security)');
         }
         permissions.set(tool, permission);
       }
@@ -158,6 +160,7 @@
     for (const [name, c] of controls) {
       c.enabled.disabled = (c.spec.task && $('cfg-loop').value !== 'task') ||
         ((c.spec.workspace && !catalog.workspace || name === 'gpu_shell' && !catalog.gpu ||
+          name === 'device_shell' && !catalog.devices ||
           name === 'browser' && !catalog.browser) && !c.enabled.checked);
       if (c.enabled.disabled) c.enabled.checked = false;
       c.settings.hidden = !c.enabled.checked;

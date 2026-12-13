@@ -127,7 +127,7 @@ def validate(profile):
     return p
 
 
-def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None, collaboration=None, browser=None, android=None, memory=None, budget=None):
+def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None, collaboration=None, browser=None, android=None, memory=None, budget=None, tool_filter=None):
     """Use a supplied backend for testing or create an independent adapter."""
     p = validate(profile)
     if backend is None:
@@ -143,7 +143,7 @@ def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None
                "local_expert": True, "browser": browser, "android": android, "memory": memory}
     modules = (factory(settings=p["modules"][name], context=context)
                for name, factory in FACTORIES.items() if name in p["modules"])
-    assembly = Assembly(modules, budget=budget or Budget(**p["budget"]))
+    assembly = Assembly(modules, tool_filter=tool_filter, budget=budget or Budget(**p["budget"]))
     if memory and local_model(p["url"]) and not context["preview"]:
         assembly.add(MemoryCores(memory["conversation"]))
     return Agent(backend, system=p["system"], loop=TaskLoop() if p["loop"] == "task" else None,
@@ -158,7 +158,7 @@ class _PreviewWorkspace:
         raise AssertionError("Preview cannot inspect workspace files")
 
 
-def preview(profile, *, browser=None, android=None):
+def preview(profile, *, browser=None, android=None, tool_filter=None):
     """Capture the first actual request before any network call or dispatch."""
     class Captured(Exception):
         pass
@@ -171,7 +171,7 @@ def preview(profile, *, browser=None, android=None):
 
     probe = Probe()
     try:
-        agent = build_agent(profile, backend=probe, workdir=_PreviewWorkspace(), browser=browser, android=android)
+        agent = build_agent(profile, backend=probe, workdir=_PreviewWorkspace(), browser=browser, android=android, tool_filter=tool_filter)
         try:
             agent.chat("Preview")
         finally:
@@ -188,8 +188,8 @@ def preview(profile, *, browser=None, android=None):
 
 class Configurator:
     """Bind profiles to launch credentials and a template store."""
-    def __init__(self, initial, *, api_key="", storage=None, workdir=None, gpu_uuid=None, browser_config=None, android_config=None):
-        self.workspace = Workspace(workdir, storage, gpu_uuid=gpu_uuid) if workdir else None
+    def __init__(self, initial, *, api_key="", storage=None, workdir=None, gpu_uuid=None, browser_config=None, android_config=None, devices=()):
+        self.workspace = Workspace(workdir, storage, gpu_uuid=gpu_uuid, devices=devices) if workdir else None
         self.browser = BrowserConfig(browser_config, self.workspace) if browser_config else None
         self.android = {}
         if android_config:
@@ -209,6 +209,8 @@ class Configurator:
         p = validate(profile)
         if needs_workspace(p) and self.workspace is None:
             raise ConfigError("Restart with --workdir to enable workspace modules.")
+        if "device_shell" in p["modules"] and not self.workspace.devices:
+            raise ConfigError("Launch with --device /dev/... to enable Device Shell.")
         if "gpu_shell" in p["modules"] and not self.workspace.gpu_uuid:
             raise ConfigError("Launch with --gpu-uuid GPU-... to enable GPU Shell.")
         if "browser" in p["modules"]:
@@ -220,11 +222,11 @@ class Configurator:
             raise ConfigError("Use a loopback URL or the server URL specified at launch.")
         return p
 
-    def build(self, profile, *, storage=None, collaboration=None, memory=None, budget=None):
+    def build(self, profile, *, storage=None, collaboration=None, memory=None, budget=None, tool_filter=None):
         p = self.validate(profile)
         key = self._key if p["url"] == self.initial["url"] else ""
         return build_agent(p, storage=storage, api_key=key, workdir=self.workspace, collaboration=collaboration,
-                           browser=self.browser, android=self.android, memory=memory, budget=budget)
+                           browser=self.browser, android=self.android, memory=memory, budget=budget, tool_filter=tool_filter)
 
     def workspace_id(self, profile):
         """Fingerprint launch-bound resources without persisting private paths or target URLs."""
@@ -233,6 +235,10 @@ class Configurator:
             if not self.workspace:
                 return None
             identity = self.workspace.identity
+            if "device_shell" in profile["modules"]:
+                if not self.workspace.devices:
+                    return None
+                identity = sha256((identity + repr(sorted(self.workspace.devices))).encode()).hexdigest()
             if "gpu_shell" in profile["modules"]:
                 if not self.workspace.gpu_uuid:
                     return None
@@ -246,16 +252,16 @@ class Configurator:
             identity = sha256(f"{identity}:browser:{self.browser.identity}".encode()).hexdigest()
         return identity
 
-    def restore(self, profile, *, storage, workspace_id=None, collaboration=None, memory=None, budget=None):
+    def restore(self, profile, *, storage, workspace_id=None, collaboration=None, memory=None, budget=None, tool_filter=None):
         p = validate(profile)
         bound = needs_workspace(p) or "browser" in p["modules"]
         if self.available(p["url"]) and (not bound or (workspace_id and workspace_id == self.workspace_id(p))):
-            return self.build(p, storage=storage, collaboration=collaboration, memory=memory, budget=budget)
+            return self.build(p, storage=storage, collaboration=collaboration, memory=memory, budget=budget, tool_filter=tool_filter)
         # Keep history readable if the user launches with a different remote server.
         return Agent(_Offline(p), storage=storage, context=MODES[p["context"]])
 
-    def preview(self, profile):
-        return preview(self.validate(profile), browser=self.browser, android=self.android)
+    def preview(self, profile, *, tool_filter=None):
+        return preview(self.validate(profile), browser=self.browser, android=self.android, tool_filter=tool_filter)
 
 class _Offline:
     def __init__(self, profile):

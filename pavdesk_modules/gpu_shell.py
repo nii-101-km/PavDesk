@@ -28,15 +28,17 @@ def create_extension(*, settings, context):
 
     def run(args, ctx):
         try:
+            if not workspace.sandbox.gpu or not workspace.sandbox.programs:
+                return Outcome({"error": "GPU Shell blocked by Security."})
             mounts = ["--setenv", "CUDA_VISIBLE_DEVICES", workspace.gpu_uuid]
             for node in devices(workspace.gpu_uuid):
                 mounts.extend(("--dev-bind", node, node))
-            argv = workspace.bash(args["command"], mounts=mounts)
+            argv = workspace.bash(args["command"], mounts=mounts, network=True)
             return Outcome(workspace._run(argv, b"", args.get("timeout", 60), 24000))
         except (OSError, ValueError):
             return Outcome({"error": "Selected GPU or sandbox unavailable. No host fallback."})
 
-    tool = declare("shell_gpu", "Run Bash with the selected NVIDIA GPU in /work. No network.",
+    tool = declare("shell_gpu", "Run Bash with the selected NVIDIA GPU in /work under the current network policy.",
                    {"command": TEXT, "timeout": dict(POSITIVE, maximum=120)}, ("command",), run)
     return StaticModule("gpu_shell", Contribution(tools=(tool,), system_instructions=(
         "shell_gpu uses the launch-selected CUDA device without unloading the model. Use CUDA ordinal 0.")))

@@ -8,7 +8,7 @@ from pavlusha_core.types import AgentError
 from .assembly import Assembly
 
 
-def load_modules(path, *, workdir=None, storage=None, backend=None, allow=(), gpu_uuid=None):
+def load_modules(path, *, workdir=None, storage=None, backend=None, allow=(), gpu_uuid=None, workspace=None):
     """Return a zero-argument assembly factory. Python factories are trusted code."""
     path = Path(path).expanduser().resolve()
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -28,7 +28,9 @@ def load_modules(path, *, workdir=None, storage=None, backend=None, allow=(), gp
         factories.append((factory, entry.get("settings", {})))
 
     context = {"config_dir": str(path.parent), "backend": backend, "allow": tuple(allow)}
-    if workdir:
+    if workspace is not None:
+        context["workspace"] = workspace
+    elif workdir:
         from .sandbox import Workspace
         context["workspace"] = Workspace(workdir, storage, gpu_uuid=gpu_uuid)
 

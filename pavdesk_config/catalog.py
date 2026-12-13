@@ -1,8 +1,10 @@
 """The fixed web catalog. Profiles cannot supply import paths."""
 from pavdesk_modules import android9, browser, builtin, collaboration, expert, gpu_shell, gui, interactive, memory, orchestration, processes, programmatic, project_state, workspace
 from pavdesk_modules.workspace import GROUPS
+from pavdesk_modules import resources
 
 FACTORIES = {
+    "web_get": resources.web_get, "device_shell": resources.device_shell,
     "memory": memory.create_extension,
     "android9": android9.create_extension,
     "browser": browser.create_extension,
@@ -25,6 +27,8 @@ def module(label, description, *tools, fields=(), workspace=False, task=False):
 
 
 CATALOG = {
+    "web_get": module("Web GET", "Read text from HTTP(S) URLs. Requires network access in Security.", "web_get"),
+    "device_shell": module("Device Shell", "Run Bash with one authorized device.", "device_shell", workspace=True),
     "memory": module("Memory", "Read global and current conversation notes. Results can reach the model and saved history.",
                      "memory_list", "memory_search", "memory_read"),
     "guidance": module("Guidance", "Add instructions to the system prompt.", fields=("instructions",)),
@@ -38,7 +42,7 @@ CATALOG = {
     "filesystem": module("Files", "Read, search or change UTF-8 files.", *GROUPS["filesystem"], workspace=True),
     "project_map": module("Project Map", "Include Python paths and symbols in the prompt. Refresh after reset.",
                           fields=("ignore_dirs",), workspace=True),
-    "shell": module("Shell", "Run Bash with full write access to the workspace, including deletion. No network.",
+    "shell": module("Shell", "Run Bash. Check folder and network access in Security → Sandbox.",
                     "shell", workspace=True),
     "processes": module("Processes", "Run persistent commands with workspace write access. No network.",
                         "process_start", "process_status", "process_logs", "process_stop", workspace=True),
