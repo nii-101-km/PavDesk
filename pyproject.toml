@@ -18,7 +18,7 @@ browser = ["websocket-client>=1.8,<2"]
 pavdesk = "pavlusha_core.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_storage", "pavdesk_conversations", "pavdesk_modules", "pavdesk_modules.*", "pavdesk_config", "pavdesk_web"]
+include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_storage", "pavdesk_memory", "pavdesk_meta", "pavdesk_conversations", "pavdesk_modules", "pavdesk_modules.*", "pavdesk_config", "pavdesk_web"]
 
 [tool.setuptools.package-data]
 pavdesk_modules = ["gui_browser.sh"]

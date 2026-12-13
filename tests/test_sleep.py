@@ -1,0 +1,288 @@
+import json
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+
+from pavdesk_config import Configurator, defaults
+from pavdesk_conversations import Conversations
+from pavdesk_memory import MemoryStore
+from pavdesk_memory.budget import Budget
+from pavlusha_core.adapters import ChatProvider
+from pavlusha_core.types import ProviderTurn
+
+
+def backend():
+    return Mock(base_url="http://127.0.0.1:8080/v1", model="test", backend_name="test")
+
+
+def reply(text="ok"):
+    return ProviderTurn(text, "", "stop", 21, 5)
+
+
+def proposal(core="handoff"):
+    return reply(json.dumps(dict(action="maintenance_complete", summary="reviewed", core=core,
+                                 note={"title": "Project", "content": "Remember"})))
+
+
+class SleepTests(unittest.TestCase):
+    def setUp(self):
+        self.model, self.meta = backend(), backend()
+        self.model.worker_completion.return_value = reply()
+        self.meta.worker_completion.return_value = proposal()
+
+    def app(self, idle=0, **kwargs):
+        return Conversations(self.model, meta_backend=self.meta, sleep_idle=idle, **kwargs)
+
+    def wait(self, app, check):
+        with app._condition:
+            self.assertTrue(app._condition.wait_for(check, 4), app.snapshot().get("sleep"))
+
+    def send(self, app, key, text="Hello"):
+        app.command(key, "chat", {"text": text})
+        self.wait(app, lambda: app._entries[key].chat.cancel is None)
+
+    def test_idle_only_private_and_no_recursive_sleep(self):
+        with self.app() as app:
+            key = app.snapshot()["id"]
+            self.send(app, key)
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["pending"] == 0)
+            scope = app.memory.scope("chat:" + key)
+            metrics = app.snapshot(key)["sleep"]["recent"][0]["metrics"]
+            self.assertEqual((metrics["effort"], metrics["completion_tokens"]), ("low", 5))
+            self.assertEqual(scope.cursor(), 1)
+            self.assertEqual(scope.core()["content"], "handoff")
+            self.assertEqual(scope.read(scope.browse()[0]["id"])["sources"], ["turns:1-1"])
+            self.assertFalse(app.memory.scope("global").browse())
+            self.assertFalse(app.snapshot("meta")["turns"])
+            self.assertEqual(app.snapshot(key)["epoch"], 0)
+            app.command(key, "sleep_pause")
+            self.send(app, key)
+            self.assertNotIn("handoff", str(app.prompt(key)))
+            app.command(key, "reset")
+            self.send(app, key)
+            self.assertIn("handoff", str(app.prompt(key)))
+            self.assertEqual(self.meta.worker_completion.call_count, 1)
+
+    def test_blocked_chat_must_commit_before_reset(self):
+        p = dict(defaults(), budget=Budget(turn_limit=1).limits)
+        self.meta.worker_completion.return_value = reply('{"action":"memory_delete"}')
+        with self.app(300, configurator=Configurator(defaults())) as app, \
+                patch.object(ChatProvider, "worker_completion", return_value=reply()):
+            key = app.create(profile=p)
+            self.send(app, key)
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["error"])
+            self.assertEqual(app.snapshot(key)["sleep"]["processed"], 0)
+            self.assertTrue(app.snapshot(key)["budget"]["blocked"])
+            with self.assertRaises(RuntimeError):
+                app.command(key, "reset")
+            self.meta.worker_completion.return_value = proposal()
+            app.command(key, "sleep_now")
+            self.wait(app, lambda: app.snapshot(key)["epoch"] == 1)
+            self.assertEqual(app.snapshot(key)["sleep"]["processed"], 1)
+            self.assertEqual(len(app.snapshot(key)["turns"]), 1)
+            self.assertFalse(app.snapshot(key)["budget"]["blocked"])
+
+    def test_thresholds_use_unprocessed_work(self):
+        p = dict(defaults(), budget=Budget(turn_threshold=2).limits)
+        with self.app(300, configurator=Configurator(defaults())) as app, \
+                patch.object(ChatProvider, "worker_completion", return_value=reply()):
+            key = app.create(profile=p)
+            self.send(app, key)
+            self.assertFalse(app.snapshot(key)["sleep"]["due"])
+            self.send(app, key)
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 2)
+            self.send(app, key)
+            self.assertFalse(app.snapshot(key)["sleep"]["due"])
+            self.assertEqual(app.snapshot(key)["sleep"]["pending"], 1)
+            app.command(key, "sleep_now")
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 3)
+            self.assertEqual(self.meta.worker_completion.call_count, 2)
+
+    def test_interruption_discards_late_proposal_and_resumes(self):
+        started = Event()
+        cancelled = Event()
+        def late(messages, should_cancel, **kwargs):
+            if not started.is_set():
+                started.set()
+                for _ in range(400):
+                    if should_cancel():
+                        cancelled.set()
+                        break
+                    cancelled.wait(.005)
+                return proposal("discard")
+            return proposal("keep")
+        self.meta.worker_completion.side_effect = late
+        with self.app() as app:
+            key = app.snapshot()["id"]
+            self.send(app, key)
+            self.assertTrue(started.wait(3))
+            self.send(app, key, "priority")
+            self.assertTrue(cancelled.is_set())
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 2)
+            scope = app.memory.scope("chat:" + key)
+            self.assertEqual(scope.core(), dict(version=1, content="keep"))
+            self.assertEqual(len(scope.browse()), 1)
+
+    def test_partial_turn_resumes_from_disk(self):
+        self.meta.worker_completion.side_effect = [proposal("part one"), reply("not JSON")]
+        with TemporaryDirectory() as root:
+            with self.app(storage=root) as app:
+                key = app.snapshot()["id"]
+                self.send(app, key, "x" * 6500 + "tail")
+                self.wait(app, lambda: app.snapshot(key)["sleep"]["error"])
+                state = app.snapshot(key)["sleep"]
+                self.assertEqual((state["processed"], state["offset"]), (0, 6000))
+            self.meta.worker_completion.side_effect = None
+            with self.app(storage=root) as app:
+                self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 1)
+                data = json.loads(self.meta.worker_completion.call_args.args[0][-1]["content"])
+                self.assertEqual(data["previous_core"], "part one")
+                self.assertEqual(data["history"][0]["offset"], 6000)
+                self.assertIn("tail", data["history"][0]["text"])
+                self.assertEqual(len(app.snapshot(key)["sleep"]["recent"]), 2)
+            with self.app(storage=root) as app:
+                self.assertEqual(app.snapshot(key)["sleep"]["pending"], 0)
+                self.assertEqual(self.meta.worker_completion.call_count, 3)
+
+    def test_transaction_rolls_back_on_invalid_note(self):
+        store = MemoryStore()
+        self.addCleanup(store.close)
+        scope = store.scope("meta")
+        with self.assertRaises(ValueError):
+            scope.save_batch(scope.checkpoint(), 2, 0, 0, "core", "review", {"title": "", "content": "x"}, 0, {})
+        self.assertEqual(scope.cursor(), 0)
+        self.assertEqual(scope.core()["version"], 0)
+        self.assertEqual(scope.sleep_log(), [])
+
+    def test_self_review_and_no_recursive_tasks(self):
+        self.meta.worker_completion.side_effect = [
+            reply('{"action":"finish","summary":"ok"}'), proposal("Remember the queue")]
+        with self.app(300, meta_budget={"turn_limit": 1}) as app:
+            self.send(app, "meta")
+            self.wait(app, lambda: app.snapshot("meta")["epoch"] == 1)
+            self.assertEqual(len(app.snapshot("meta")["turns"]), 1)
+            self.assertFalse(app.snapshot("meta", current_only=True)["turns"])
+            self.assertEqual(app.meta_view(dict(view="archive"))["items"][0]["answer"], "ok")
+            rows = app.meta_view(dict(view="log"))["items"]
+            self.assertEqual([row["kind"] for row in rows], ["context_reset", "sleep"])
+            self.assertEqual(rows[1]["details"]["note"], "Project")
+            self.assertEqual(app.snapshot()["epoch"], 0)
+            self.assertEqual(app.snapshot("meta")["sleep"]["pending"], 0)
+            self.assertEqual(app.memory.scope("meta").core()["content"], "Remember the queue")
+            self.assertEqual(self.meta.worker_completion.call_count, 2)
+
+    def test_token_threshold_and_scope_isolation(self):
+        p = dict(defaults(), budget=Budget(token_threshold=25).limits)
+        with self.app(300, configurator=Configurator(defaults())) as app, \
+                patch.object(ChatProvider, "worker_completion", return_value=reply()):
+            other = app.snapshot()["id"]
+            self.send(app, other, "other-secret")
+            key = app.create(profile=p)
+            self.send(app, key, "inspect")
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 1)
+            request = self.meta.worker_completion.call_args
+            self.assertNotIn("other-secret", str(request))
+            schema = request.kwargs["response_format"]["json_schema"]["schema"]
+            self.assertEqual(schema["properties"]["action"]["const"], "maintenance_complete")
+            self.assertNotIn("scope", schema["properties"])
+            self.assertEqual(app.snapshot(other)["sleep"]["pending"], 1)
+            self.assertEqual(app.snapshot("meta")["sleep"]["recent"][0]["scope"], "chat:" + key)
+
+    def test_paused_queue_resumes_and_deletion_discards_late_result(self):
+        started, release = Event(), Event()
+        def slow(messages, **kwargs):
+            started.set()
+            release.wait(3)
+            return proposal()
+        self.meta.worker_completion.side_effect = slow
+        with self.app() as app:
+            key = app.snapshot()["id"]
+            app.command(key, "sleep_pause")
+            self.send(app, key)
+            self.assertFalse(started.is_set())
+            app.command(key, "sleep_resume")
+            self.assertTrue(started.wait(3))
+            app.delete(key)
+            release.set()
+            self.wait(app, lambda: not app.scheduler.active)
+            self.assertEqual(app.memory.scope("chat:" + key).core()["version"], 0)
+            self.assertEqual(app.memory.recent_batches(), [])
+
+    def test_immediate_shutdown_does_not_consume_history(self):
+        started = Event()
+        def slow(messages, should_cancel, **kwargs):
+            started.set()
+            for _ in range(400):
+                if should_cancel():
+                    return proposal()
+                Event().wait(.005)
+            raise AssertionError("Cancellation not requested")
+        self.meta.worker_completion.side_effect = slow
+        with TemporaryDirectory() as root:
+            with self.app(storage=root) as app:
+                key = app.snapshot()["id"]
+                self.send(app, key)
+                self.assertTrue(started.wait(3))
+            self.assertFalse(app.scheduler.thread.is_alive())
+            self.meta.worker_completion.side_effect = None
+            with self.app(storage=root) as app:
+                self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 1)
+                self.assertEqual(len(app.memory.recent_batches()), 1)
+
+    def test_remote_profile_never_reset_by_local_scheduler(self):
+        profile = defaults(url="https://example.invalid/v1")
+        profile["budget"] = Budget(turn_limit=1).limits
+        with self.app(configurator=Configurator(profile)) as app, \
+                patch.object(ChatProvider, "worker_completion", return_value=reply()):
+            key = app.create(profile=profile)
+            self.send(app, key)
+            with self.assertRaises(RuntimeError):
+                app.command(key, "sleep_now")
+            self.assertNotIn("sleep", app.snapshot(key))
+            self.assertEqual(app.snapshot(key)["epoch"], 0)
+            self.meta.worker_completion.assert_not_called()
+
+    def test_large_queue_drains_in_batches(self):
+        with self.app(300) as app:
+            key = app.snapshot()["id"]
+            for i in range(10):
+                self.send(app, key, str(i))
+            app.command(key, "sleep_now")
+            self.wait(app, lambda: app.snapshot(key)["sleep"]["processed"] == 10)
+            log = app.snapshot("meta")["sleep"]["recent"]
+            self.assertEqual([(r["after_turn"], r["through_turn"]) for r in log], [(8, 10), (0, 8)])
+            self.assertEqual(app.snapshot(key)["epoch"], 0)
+
+
+class SleepGenerationTests(unittest.TestCase):
+    def test_truncation_and_invalid_action_leave_initial_checkpoint(self):
+        ordinary = backend()
+        ordinary.worker_completion.return_value = reply()
+        meta = ChatProvider(ordinary.base_url, "test", "", 60, 0.3, 500)
+        seen = []
+
+        def generate(provider, messages, **options):
+            seen.append((provider.reasoning_effort, provider.timeout, provider.max_tokens,
+                         json.loads(messages[-1]["content"])))
+            if len(seen) == 1:
+                return ProviderTurn("partial", "", "length", 21, 15)
+            return reply('{"action":"maintenance_complete","summary":"bad","core":" "}')
+
+        with patch.object(ChatProvider, "worker_completion", generate), \
+                Conversations(ordinary, meta_backend=meta, sleep_idle=0) as app:
+            key = app.snapshot()["id"]
+            settings = app.snapshot("meta")["meta_settings"]
+            settings["sleep"].update(effort="none", characters=10, timeout=7, max_tokens=15)
+            app.configure_meta(settings)
+            app.command(key, "chat", {"text": "Remember the new deadline"})
+            for attempt in (1, 2):
+                if attempt == 2:
+                    app.command(key, "sleep_now")
+                with app._condition:
+                    self.assertTrue(app._condition.wait_for(lambda: app.snapshot(key)["sleep"]["error"], 4))
+                self.assertEqual(len(seen), attempt)
+                self.assertEqual(seen[-1][:3], ("none", 7, 15))
+                self.assertEqual(len(seen[-1][3]["history"][0]["text"]), 10)
+                self.assertEqual(app.snapshot(key)["sleep"]["offset"], 0)
+                self.assertEqual(app.snapshot(key)["sleep"]["pending"], 1)

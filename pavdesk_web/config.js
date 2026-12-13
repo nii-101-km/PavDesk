@@ -2,6 +2,7 @@
 (() => {
   const box = $('builder');
   const fields = ['model','url','backend','context','system','loop','max_tokens','temperature'];
+  const budgetFields = ['token_limit','turn_limit','token_threshold','turn_threshold'];
   const controls = new Map();
   let catalog, selected, timer, version = 0, valid = false, saving = false;
 
@@ -99,7 +100,8 @@
   }
 
   function read() {
-    const p = {modules:{}, allow:[]};
+    const p = {modules:{}, allow:[], budget:{}};
+    for (const key of budgetFields) p.budget[key] = $('cfg-'+key).valueAsNumber;
     for (const key of fields) {
       const input = $('cfg-'+key);
       p[key] = input.type === 'number' ? input.valueAsNumber : input.value;
@@ -131,6 +133,7 @@
     $('preset-name').value = selected || '';
     $('remove-preset').hidden = !selected;
     for (const key of fields) $('cfg-'+key).value = p[key];
+    for (const key of budgetFields) $('cfg-'+key).value = p.budget?.[key] ?? 0;
     for (const [name, c] of controls) {
       c.enabled.checked = Object.hasOwn(p.modules, name);
       for (const [field,input] of Object.entries(c.inputs)) input.value = p.modules[name]?.[field] ?? c.spec.limits?.[field]?.[0] ?? (field === 'review_every' ? 10 : '');

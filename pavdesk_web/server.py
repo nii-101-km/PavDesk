@@ -5,15 +5,16 @@ import json
 import secrets
 
 from pavdesk_config import CATALOG, ConfigError
+from pavdesk_meta.settings import SettingsError
 from pavlusha_core.types import AgentError
 
 
 def create_server(app, port=8766):
     """Adapted from the base Pavlusha web launcher's host and token checks."""
     token = secrets.token_urlsafe(32)
-    private = bool(app.configurator and (app.configurator.workspace or app.configurator.browser))
+    private = bool(app.has_meta or (app.configurator and (app.configurator.workspace or app.configurator.browser)))
     assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-              "/style.css": ("style.css", "text/css"), "/config.js": ("config.js", "text/javascript")}
+              "/meta.js": ("meta.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/config.js": ("config.js", "text/javascript")}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -65,7 +66,9 @@ def create_server(app, port=8766):
                     args = {k: data[k] for k in ("after", "known", "epoch", "revision") if k in data}
                     if any(type(v) is not int for v in args.values()):
                         raise ValueError
-                    return self.reply(200, app.snapshot(key, **args))
+                    return self.reply(200, app.snapshot(key, current_only=True, **args))
+                if app.has_meta and key == "meta" and self.path == "/api/meta-view":
+                    return self.reply(200, app.meta_view(data))
                 if self.path == "/api/image":
                     return self.reply(200, app.image(key))
                 if self.path == "/api/context":
@@ -88,16 +91,19 @@ def create_server(app, port=8766):
                     return self.reply(200, config.templates.list())
                 if self.path == "/api/create":
                     return self.reply(200, {"id": app.create(profile=data.get("profile"))})
-                if self.path == "/api/rename":
+                if app.has_meta and key == "meta" and self.path == "/api/meta-settings":
+                    app.configure_meta(data.get("settings"))
+                elif self.path == "/api/rename":
                     app.rename(key, data.get("title"))
                 elif self.path == "/api/delete":
                     app.delete(key)
-                elif self.path in ("/api/chat", "/api/stop", "/api/reset", "/api/mode"):
+                elif self.path in ("/api/chat", "/api/stop", "/api/reset", "/api/mode",
+                                  "/api/sleep_now", "/api/sleep_pause", "/api/sleep_resume"):
                     app.command(key, self.path[5:], data)
                 else:
                     return self.reply(404, {})
                 self.reply(200, {})
-            except ConfigError as exc:
+            except (ConfigError, SettingsError) as exc:
                 self.reply(400, {"error": str(exc)})
             except (AgentError, OSError):
                 self.reply(500, {"error": "Conversation unavailable. Check storage and server settings."})

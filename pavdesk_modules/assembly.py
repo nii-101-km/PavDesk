@@ -74,18 +74,24 @@ def _freeze(value):
 
 class Assembly:
     """One instance per agent. A contribution replaces the module's previous one."""
-    def __init__(self, modules):
+    def __init__(self, modules, *, budget=None):
+        self.budget = budget
         self._modules = {}
-        for module in modules:
-            name = getattr(module, "name", None)
-            if not isinstance(name, str) or not name.isidentifier() or not callable(getattr(module, "on_event", None)):
-                raise AgentError("Expected a named module with on_event")
-            if name in self._modules:
-                raise AgentError(f"Duplicate module: {name}")
-            self._modules[name] = module
         self._parts = {}
         self._session = None
         self._failed = False
+        for module in modules:
+            self.add(module)
+
+    def add(self, module):
+        if self._session is not None:
+            raise AgentError("Cannot add a module after session start")
+        name = getattr(module, "name", None)
+        if not isinstance(name, str) or not name.isidentifier() or not callable(getattr(module, "on_event", None)):
+            raise AgentError("Expected a named module with on_event")
+        if name in self._modules:
+            raise AgentError(f"Duplicate module: {name}")
+        self._modules[name] = module
 
     @property
     def names(self):
@@ -100,7 +106,9 @@ class Assembly:
                     stack.callback(close)
 
     def restore(self, history):
-        """Only modules that explicitly support restoration receive committed records."""
+        if self.budget:
+            for record in history:
+                self.budget.record(record.get("context_epoch", 0), record.get("response"))
         for module in self._modules.values():
             restore = getattr(module, "restore", None)
             if restore is not None:
@@ -148,6 +156,11 @@ class Assembly:
                 raise AgentError(f"Module {name} is not ready to reset")
 
     def committed(self, state, turn):
+        if self.budget:
+            if turn is None:
+                self.budget.reset(state["context_epoch"])
+            else:
+                self.budget.record(state["context_epoch"], turn.response)
         if turn is None:
             self._emit("context_reset", state)
         else:
@@ -160,6 +173,8 @@ class Assembly:
                 self._parts[name] = replace(part, observations=kept)
 
     def prepare(self, state, structured, tools):
+        if self.budget:
+            self.budget.check(state["context_epoch"])
         self._emit("prepare_turn", state, structured=structured, next_turn_id=state["turn_id"] + 1)
         owners = [name for name, part in self._parts.items() if part.exclusive]
         if len(owners) > 1:

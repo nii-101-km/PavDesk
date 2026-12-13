@@ -6,6 +6,7 @@
 <meta name="token" content="__TOKEN__">
 <title>PavDesk · Chat</title>
 <link rel="stylesheet" href="/style.css">
+<script defer src="/meta.js"></script>
 <script defer src="/app.js"></script>
 <script defer src="/config.js"></script>
 </head>
@@ -32,8 +33,18 @@
 <section class="library">
 <button id="create" disabled>＋ New conversation</button>
 <button id="configure" hidden>Configure Pavlusha</button>
+<button id="configure-meta" hidden>Configure MetaPavlusha</button>
 <nav id="list" aria-label="Conversations"></nav>
 <div class="actions"><button id="rename" disabled>Rename</button><button id="delete" disabled>Delete</button></div>
+</section>
+<section id="sleep" hidden>
+<h2>Memory maintenance</h2>
+<p id="sleep-state" role="status"></p>
+<div class="row">Processed steps<b id="sleep-count"></b></div>
+<div class="row">Pending steps<b id="sleep-pending"></b></div>
+<p id="sleep-error" role="alert"></p>
+<div class="row"><button id="sleep-now">Run now</button><button id="sleep-toggle">Pause all</button></div>
+<details id="sleep-log"><summary>Recent maintenance</summary><div id="sleep-items"></div></details>
 </section>
 <section id="last-image" hidden>
 <h2>Last image sent</h2>
@@ -63,6 +74,7 @@
 <h2>Context window</h2>
 <div class="row"><span id="window">No request yet</span><b id="percent"></b></div>
 <progress max="100" value="0" aria-label="Last prompt share of context window"></progress>
+<p id="budget-status" role="status" hidden></p>
 <button id="inspect" disabled><svg><use href="#code"/></svg>View last prompt</button>
 </section>
 <section>
@@ -75,6 +87,25 @@
 </aside>
 <section id="chat" aria-label="Conversation">
 <div id="title" dir="auto"></div>
+<div id="meta-hub" hidden>
+<nav aria-label="MetaPavlusha views">
+<button data-view="chat">Chat</button><button data-view="log">Activity</button><button data-view="memory">Memory</button>
+</nav>
+<div class="meta-line"><span id="meta-now" role="status"></span><span id="meta-time"></span>
+<button id="meta-past" hidden>Chat archive</button></div>
+</div>
+<div id="meta-reader" hidden>
+<div class="meta-page">
+<div class="heading"><span id="meta-page-title"></span><button id="meta-refresh" aria-label="Refresh view">↻</button></div>
+<div id="meta-filter" hidden>
+<select id="meta-scope" aria-label="Memory scope"></select>
+<input type="search" id="meta-query" placeholder="Search notes and archive" maxlength="256" aria-label="Search memory">
+<button id="meta-search">Search</button>
+</div>
+<div id="meta-path"></div>
+<div id="meta-items"></div>
+<div id="meta-pages"></div>
+</div></div>
 <div id="scroll">
 <div id="welcome">
 <svg id="art" viewBox="-110 -64 220 128" aria-hidden="true"></svg>
@@ -102,6 +133,31 @@
 <dialog id="prompt"><div class="heading">Last prompt<button aria-label="Close">×</button></div><p>Messages passed to the model adapter.</p><pre></pre></dialog>
 <dialog id="confirm"><div class="heading" id="heading">Reset context?</div><p id="question"></p>
 <input id="name" aria-label="Conversation title" maxlength="100" hidden><div class="bar"><button id="cancel">Cancel</button><button id="accept">Reset context</button></div></dialog>
+<dialog id="meta-config" aria-labelledby="meta-heading">
+<form id="meta-form">
+<div class="heading"><span id="meta-heading">Configure MetaPavlusha</span><button type="button" id="meta-close" aria-label="Close settings">×</button></div>
+<p>Reasoning depends on model support. Output and time limits apply to each model call.</p>
+<div class="pair">
+<section><h2>System chat</h2><div id="chat-generation"></div></section>
+<section><h2>Background sleep</h2><div id="sleep-generation"></div></section>
+</div>
+<h2>History per sleep pass</h2>
+<div class="pair">
+<label>Max steps<input name="sleep.steps" type="number" min="1" max="256" required></label>
+<label>Max characters<input name="sleep.characters" type="number" min="1" max="1048576" required></label>
+</div>
+<p id="sleep-disabled">Start with --sleep to enable background maintenance.</p>
+<h2>System chat context</h2>
+<p>Zero disables a threshold or limit. Lowering a limit can trigger maintenance immediately when sleep is enabled.</p>
+<div class="pair">
+<label>Token threshold<input name="budget.token_threshold" type="number" required min="0" max="2147483647"></label>
+<label>Token limit<input name="budget.token_limit" type="number" required min="0" max="2147483647"></label>
+<label>Turn threshold<input name="budget.turn_threshold" type="number" required min="0" max="2147483647"></label>
+<label>Turn limit<input name="budget.turn_limit" type="number" required min="0" max="2147483647"></label>
+</div>
+<div class="bar"><span id="meta-error" role="alert"></span><button id="meta-save">Save settings</button></div>
+</form>
+</dialog>
 <dialog id="builder" aria-labelledby="builder-heading">
 <div class="heading"><span id="builder-heading">Configure Pavlusha</span><button id="dismiss" aria-label="Close configuration">×</button></div>
 <p>Choose settings for a new conversation. Existing conversations stay unchanged.</p>
@@ -124,6 +180,17 @@
 <label>Context<select id="cfg-context"><option value="chat">Chat</option><option value="full">Full</option><option value="none">No history</option></select></label>
 </div>
 <label>Base system prompt<textarea rows="3" maxlength="32000" id="cfg-system" placeholder="Describe Pavlusha’s role…"></textarea></label>
+<h2>Working context</h2>
+<p>Zero disables a setting. A turn is one model generation, including tool calls. Token checks use the last reported input plus output.</p>
+<div class="pair">
+<label>Token warning<input id="cfg-token_threshold" type="number" min="0"></label>
+<label>Turn warning<input id="cfg-turn_threshold" type="number" min="0"></label>
+</div>
+<div class="pair">
+<label>Token limit<input id="cfg-token_limit" type="number" min="0"></label>
+<label>Turn limit<input id="cfg-turn_limit" type="number" min="0"></label>
+</div>
+<p>Limits pause before the next generation until you reset context. Saved history stays available.</p>
 <h2>Modules &amp; permissions</h2>
 <p id="workspace-info"></p><div id="module-list"></div>
 <p>Tool modules require Task. Only permitted actions can run. This profile uses the built-in catalog independently of the launch manifest.</p>

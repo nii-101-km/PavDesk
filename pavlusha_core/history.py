@@ -44,12 +44,15 @@ class MemoryHistory:
 
     def snapshot(self, after=0):
         """Return detached records strictly after the supplied turn cursor."""
+        return self.window(after, None)
+
+    def window(self, after, limit):
         if type(after) is not int or after < 0:
             raise ValueError("Invalid history cursor")
         if not self._history:
             return []
         start = max(0, after + 1 - self._history[0]["turn_id"])
-        return deepcopy(self._history[start:])
+        return deepcopy(self._history[start:None if limit is None else start + limit])
 
     def restore(self, history, turn_id):
         # Original v1 records only have turn_id and messages.

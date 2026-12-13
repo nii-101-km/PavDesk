@@ -1,6 +1,7 @@
 """Shared OpenAI-compatible wire transport, private to model adapters."""
 from __future__ import annotations
 import copy
+from time import monotonic
 import http.client
 import json
 import urllib.error
@@ -43,11 +44,15 @@ class ChatProvider:
         self.timeout = timeout
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.reasoning_effort = None
+        self.generation_timeout = None
 
     def worker_completion(
         self, messages: list[dict[str, Any]], *, on_delta=None, **options: Any,
     ) -> ProviderTurn:
         """Send the authoritative Worker prompt, optionally preserving streaming."""
+        if self.reasoning_effort is not None:
+            options.setdefault("reasoning_effort", self.reasoning_effort)
         if on_delta is not None:
             return self.complete_turn_stream(messages, on_delta=on_delta, **options)
         return self.complete_turn(messages, **options)
@@ -229,9 +234,12 @@ class ChatProvider:
         cache_slot = cache_digest = None
         interrupted = False
         completed = False
+        deadline = monotonic() + self.generation_timeout if self.generation_timeout else None
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 for raw_line in response:
+                    if deadline is not None and monotonic() >= deadline:
+                        raise AgentError("Generation timed out")
                     # Check every SSE line, including tool-only deltas, usage and DONE.
                     if should_cancel is not None and should_cancel():
                         interrupted = True

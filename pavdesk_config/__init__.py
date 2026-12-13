@@ -5,7 +5,9 @@ from copy import deepcopy
 from hashlib import sha256
 from urllib.parse import urlsplit
 
+from pavdesk_memory.budget import Budget
 from pavdesk_modules import Assembly, android9, expert, programmatic
+from pavdesk_modules.memory import MemoryCores
 from pavdesk_modules.browser import BrowserConfig
 from pavdesk_modules.sandbox import Workspace
 from .catalog import CATALOG, FACTORIES, needs_workspace
@@ -16,9 +18,13 @@ from .templates import ConfigError, Templates
 MODES = {"chat": ChatContext, "full": FullContext, "none": None}
 
 
+def local_model(url):
+    return isinstance(url, str) and urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")
+
+
 def defaults(*, backend="ninfer", url="http://127.0.0.1:8080/v1", model="qwen4-35b-a3b", context="chat"):
     return dict(backend=backend, url=url.rstrip("/"), model=model, context=context, temperature=0.3,
-                max_tokens=2048, system="", loop="chat", modules={}, allow=[])
+                max_tokens=2048, budget=Budget().limits, system="", loop="chat", modules={}, allow=[])
 
 
 def _text(value, label, limit, required=True):
@@ -32,9 +38,17 @@ def _text(value, label, limit, required=True):
 
 
 def validate(profile):
+    if type(profile) is dict and "budget" not in profile:
+        profile = dict(profile, budget=Budget().limits)
     if type(profile) is not dict or profile.keys() != defaults().keys():
         raise ConfigError("Missing or unknown profile fields.")
     p = deepcopy(profile)
+    if type(p["budget"]) is not dict or p["budget"].keys() != Budget().limits.keys():
+        raise ConfigError("Invalid context budget.")
+    try:
+        Budget(**p["budget"])
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
     if p["backend"] not in ("ninfer", "chat-completions") or p["loop"] not in ("chat", "task"):
         raise ConfigError("Choose a supported backend and loop.")
     if not isinstance(p["context"], str) or p["context"] not in MODES:
@@ -113,7 +127,7 @@ def validate(profile):
     return p
 
 
-def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None, collaboration=None, browser=None, android=None):
+def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None, collaboration=None, browser=None, android=None, memory=None, budget=None):
     """Use a supplied backend for testing or create an independent adapter."""
     p = validate(profile)
     if backend is None:
@@ -126,9 +140,12 @@ def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None
         workspace = Workspace(workdir, storage)
     context = {"collaboration": collaboration, "backend": backend, "allow": p["allow"],
                "workspace": workspace, "preview": isinstance(workspace, _PreviewWorkspace),
-               "local_expert": True, "browser": browser, "android": android}
-    assembly = Assembly(factory(settings=p["modules"][name], context=context)
-                        for name, factory in FACTORIES.items() if name in p["modules"])
+               "local_expert": True, "browser": browser, "android": android, "memory": memory}
+    modules = (factory(settings=p["modules"][name], context=context)
+               for name, factory in FACTORIES.items() if name in p["modules"])
+    assembly = Assembly(modules, budget=budget or Budget(**p["budget"]))
+    if memory and local_model(p["url"]) and not context["preview"]:
+        assembly.add(MemoryCores(memory["conversation"]))
     return Agent(backend, system=p["system"], loop=TaskLoop() if p["loop"] == "task" else None,
                  policy=AllowTools(*p["allow"]), assembly=assembly, context=MODES[p["context"]], storage=storage)
 
@@ -186,7 +203,7 @@ class Configurator:
         self.templates = Templates(storage, self.validate, on_load=validate)
 
     def available(self, url):
-        return url == self.initial["url"] or urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")
+        return url == self.initial["url"] or local_model(url)
 
     def validate(self, profile):
         p = validate(profile)
@@ -203,11 +220,11 @@ class Configurator:
             raise ConfigError("Use a loopback URL or the server URL specified at launch.")
         return p
 
-    def build(self, profile, *, storage=None, collaboration=None):
+    def build(self, profile, *, storage=None, collaboration=None, memory=None, budget=None):
         p = self.validate(profile)
         key = self._key if p["url"] == self.initial["url"] else ""
         return build_agent(p, storage=storage, api_key=key, workdir=self.workspace, collaboration=collaboration,
-                           browser=self.browser, android=self.android)
+                           browser=self.browser, android=self.android, memory=memory, budget=budget)
 
     def workspace_id(self, profile):
         """Fingerprint launch-bound resources without persisting private paths or target URLs."""
@@ -229,11 +246,11 @@ class Configurator:
             identity = sha256(f"{identity}:browser:{self.browser.identity}".encode()).hexdigest()
         return identity
 
-    def restore(self, profile, *, storage, workspace_id=None, collaboration=None):
+    def restore(self, profile, *, storage, workspace_id=None, collaboration=None, memory=None, budget=None):
         p = validate(profile)
         bound = needs_workspace(p) or "browser" in p["modules"]
         if self.available(p["url"]) and (not bound or (workspace_id and workspace_id == self.workspace_id(p))):
-            return self.build(p, storage=storage, collaboration=collaboration)
+            return self.build(p, storage=storage, collaboration=collaboration, memory=memory, budget=budget)
         # Keep history readable if the user launches with a different remote server.
         return Agent(_Offline(p), storage=storage, context=MODES[p["context"]])
 

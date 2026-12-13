@@ -1,8 +1,9 @@
 """The fixed web catalog. Profiles cannot supply import paths."""
-from pavdesk_modules import android9, browser, builtin, collaboration, expert, gpu_shell, gui, interactive, orchestration, processes, programmatic, project_state, workspace
+from pavdesk_modules import android9, browser, builtin, collaboration, expert, gpu_shell, gui, interactive, memory, orchestration, processes, programmatic, project_state, workspace
 from pavdesk_modules.workspace import GROUPS
 
 FACTORIES = {
+    "memory": memory.create_extension,
     "android9": android9.create_extension,
     "browser": browser.create_extension,
     "gui": gui.create_extension,
@@ -24,6 +25,8 @@ def module(label, description, *tools, fields=(), workspace=False, task=False):
 
 
 CATALOG = {
+    "memory": module("Memory", "Read global and current conversation notes. Results can reach the model and saved history.",
+                     "memory_list", "memory_search", "memory_read"),
     "guidance": module("Guidance", "Add instructions to the system prompt.", fields=("instructions",)),
     "count": module("Count", "Count characters in text.", "count"),
     "finish": module("Finish", "End a task without a project plan.", "finish"),

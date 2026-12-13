@@ -60,10 +60,21 @@ class Agent:
     def state(self):
         return dict(deepcopy(self._state), history=self._history.snapshot())
 
-    def read_history(self, after=0):
+    @property
+    def committed_turn_id(self):
+        return self._state["turn_id"]
+
+    def read_history(self, after=0, *, limit=None):
         """Get a detached snapshot of completed turns across all context resets."""
         self._enter()
         try:
+            if limit is not None:
+                if type(limit) is not int or limit < 1:
+                    raise ValueError("Invalid history limit")
+                window = getattr(self._history, "window", None)
+                if window:
+                    return window(after, limit)
+                return self._history.snapshot(after)[:limit]
             return self._history.snapshot(after)
         finally:
             self._lock.release()
@@ -320,7 +331,8 @@ class Agent:
                 json.dumps(event.value, allow_nan=False)
                 self._commit(incoming, response, action=action, result=event)
                 if observe:
-                    observe("action_completed", {"action": action["action"], "result": asdict(event)})
+                    observe("action_completed", {"action": action["action"], "call": deepcopy(action),
+                                                 "result": asdict(event)})
                 incoming = None
                 response = view = None
             else:

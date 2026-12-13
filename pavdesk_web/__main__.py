@@ -4,7 +4,8 @@ from pathlib import Path
 
 from pavlusha_core.adapters import ChatProvider
 from pavlusha_core.types import AgentError
-from pavdesk_config import Configurator, defaults
+from pavdesk_config import Configurator, defaults, local_model
+from pavdesk_memory.budget import Budget
 from pavdesk_conversations import Conversations, POLICIES
 from .server import create_server
 
@@ -16,6 +17,12 @@ def main():
     parser.add_argument("--model", default="qwen4-35b-a3b")
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1")
     parser.add_argument("--context", choices=POLICIES, default="chat")
+    parser.add_argument("--meta", action="store_true", help="Enable the local MetaPavlusha maintenance chat")
+    parser.add_argument("--sleep", action="store_true", help="Enable automatic private memory maintenance and --meta")
+    parser.add_argument("--sleep-idle", type=int, help="Idle seconds before background maintenance (default 120)")
+    for field in Budget().limits:
+        parser.add_argument("--meta-" + field.replace("_", "-"), type=int, default=None,
+                            help="MetaPavlusha " + field.replace("_", " ") + " (0 disables)")
     parser.add_argument("--android-config", type=Path, help="Trusted Android SDK, AVD and permission settings")
     parser.add_argument("--browser-config", type=Path, help="Trusted configuration for one selected browser page")
     parser.add_argument("--gpu-uuid", help="Full NVIDIA UUID for GPU Shell only")
@@ -26,6 +33,22 @@ def main():
     group.add_argument("--storage", type=Path, default=home / "pavdesk/conversations")
     group.add_argument("--memory", action="store_true", help="Do not save conversations to disk")
     args = parser.parse_args()
+    if args.sleep_idle is not None and (not args.sleep or not 0 <= args.sleep_idle <= 86400):
+        parser.error("--sleep-idle requires --sleep and a value between 0 and 86400")
+    if args.sleep:
+        args.meta = True
+        if args.sleep_idle is None:
+            args.sleep_idle = 120
+    try:
+        meta_budget = {k: getattr(args, "meta_" + k) for k in Budget().limits
+                       if getattr(args, "meta_" + k) is not None}
+        Budget(**meta_budget)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if not args.meta and any(meta_budget.values()):
+        parser.error("MetaPavlusha thresholds require --meta")
+    if args.meta and not local_model(args.url):
+        parser.error("--meta requires a loopback model URL")
     if args.gpu_uuid:
         if not args.workdir:
             parser.error("--gpu-uuid requires --workdir")
@@ -49,11 +72,14 @@ def main():
     configurator = Configurator(initial, api_key=model.api_key, storage=storage, workdir=args.workdir,
                                 gpu_uuid=args.gpu_uuid, browser_config=args.browser_config,
                                 android_config=args.android_config)
+    meta = (ChatProvider(args.url, args.model, model.api_key, 120, 0.3, 2048, backend=args.backend)
+            if args.meta else None)
     with (Conversations(model, args.context, capacity, storage=storage, assembly_factory=factory,
-                        configurator=configurator) as app,
+                        configurator=configurator, meta_backend=meta, meta_budget=meta_budget,
+                        sleep_idle=args.sleep_idle) as app,
           create_server(app, args.port) as server):
         print("Conversations in memory" if storage is None else f"Saving conversations to {storage}", flush=True)
-        if args.workdir or args.browser_config:
+        if args.workdir or args.browser_config or args.meta:
             print("Private launch link. Keep it secret.")
         print(f"PavDesk · {server.launch_url}", flush=True)
         try:

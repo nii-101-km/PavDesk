@@ -33,9 +33,9 @@ The browser client and Python server are optional. Use **New conversation**, **R
 - **Stop** requests cooperative cancellation. The adapter checks incoming stream lines. A blocked connection may take longer, and a remote server may continue computing. A stopped response stays visible but is excluded from subsequent prompts.
 - **Inspector** shows the last prompt size, available token counts and elapsed time. The percentage uses the last input token count and the backend's reported capacity. A dash means unavailable. This is not a KV cache hit rate.
 - **View last prompt** shows messages at the adapter boundary. The adapter and server may further transform them. Reasoning reported by the model is visible in expandable sections.
-- **Reset context** marks a boundary in the transcript across tabs. Earlier messages stay visible in the conversation. All modes exclude them from future prompts. Changing context mode affects the next request in this conversation across all tabs and keeps the conversation. **No history** hides prior turns from the model while active. Returning to Chat or Full includes turns made in that mode since the last reset.
+- **Reset context** in an ordinary conversation marks a boundary in the transcript across tabs. Earlier messages stay visible in the conversation. All modes exclude them from future prompts. Changing context mode affects the next request in this conversation across all tabs and keeps the conversation. **No history** hides prior turns from the model while active. Returning to Chat or Full includes turns made in that mode since the last reset.
 
-The public Python API is `agent.chat(text, on_event=observer, should_cancel=predicate)`. Both callbacks are optional. The observer receives `(kind, data)` synchronously for request messages, reasoning and content fragments, usage and committed tool actions (`action_completed` carries the action name and a detached result). Keep observers fast. Cancellation raises `WorkerStreamInterrupted`. The original non-streaming CLI does not depend on the web package.
+The public Python API is `agent.chat(text, on_event=observer, should_cancel=predicate)`. Both callbacks are optional. The observer receives `(kind, data)` synchronously for request messages, reasoning and content fragments, usage and committed tool actions (`action_completed` carries the action name, a copy of the call and a detached result). Keep observers fast. Cancellation raises `WorkerStreamInterrupted`. The original non-streaming CLI does not depend on the web package.
 
 ## Configure Pavlusha
 
@@ -62,6 +62,62 @@ profile.update(loop="task", modules={"count": {}, "finish": {}}, allow=["count",
 print(preview(profile)["system"])
 agent = build_agent(profile)
 ```
+
+## Working context and memory
+
+In **Configure Pavlusha**, set independent token and turn warnings and limits under **Working context**. Zero disables a setting. Existing profiles start with all four settings disabled. A warning marks maintenance as due. Reaching either limit pauses the next generation, including intermediate tool rounds. Use **Reset context** to clear the counters. Earlier messages remain in the transcript. A paused task may have already changed files. Check its results before continuing.
+
+A turn here means a committed model generation. A local final reply, cancelled generation or failed request does not increment the counter. Token checks use the last generation's reported prompt plus completion tokens, including system instructions. This is a retrospective measurement. A new message or tool result may exceed the threshold in a single request. Token checks are unavailable when usage is missing. Turn checks still apply.
+
+The optional **Memory** module exposes three read-only tools in Task profiles. Grant each separately. Choose `global` or `conversation` for the current conversation only. Results can reach the model and saved tool history.
+
+- `memory_list` lists direct children, defaulting to active root entries.
+- `memory_search` searches titles and content using case-insensitive literal substrings. The default includes archives. Use `area` to select `active`, `archive` or `all`.
+- `memory_read` reads up to 8,000 characters by ID with an optional character offset.
+
+The [memory store](pavdesk_memory/store.py) starts empty. It uses `memory-v1.sqlite3` in the conversation storage directory or an in-memory database with `--memory`. A section can contain text and child entries. Archiving hides its entire subtree from active listings. Restoring a section preserves any separately archived children. Editing and reverting append revisions. Deleting a conversation removes its private revisions, core and processing cursor while retaining global notes.
+
+### MetaPavlusha
+
+To enable the pinned system conversation, start a loopback model server with structured output support and run the following command. Open the private launch link printed by the server.
+
+```bash
+./run-web.sh --meta --meta-turn-threshold 30 --meta-turn-limit 50
+```
+
+All four optional settings default to zero. Use `--meta-token-threshold`, `--meta-token-limit`, `--meta-turn-threshold` and `--meta-turn-limit` independently of ordinary profiles. The system chat has its own agent, task loop, history and context. It stays available until shutdown. With `--meta` alone it runs only when prompted. Use `--sleep` for background maintenance.
+
+The pinned system conversation has three views.
+
+- **Chat** shows the current exchange and a compact status line with the active maintenance target and elapsed time. After a system context reset, **Chat archive** opens older exchanges and tool traces, newest first. Other conversations keep their own contexts. A configured hard limit or a model context overflow starts a new system chat after the current request. With sleep enabled, the worker must finish processing pending history first. With sleep disabled, the reset uses existing published cores without running maintenance. Check the archive for the final reply or an interrupted task. Only committed messages survive restart.
+- **Activity** pages through completed maintenance, manual memory operations, system context resets and errors. Expand an entry for its details and available usage. MetaPavlusha can call `activity_read` to answer questions about its work. The log stays outside model prompts until requested. Earlier sleep reports appear after upgrading. Manual operation logging begins with this version.
+- **Memory** is a read-only browser for the global, system and per-conversation scopes. Select a scope to inspect its latest published core and browse nested notes. Search matches literal text in titles and content, including archived descendants. The published version may differ from the version pinned in a running conversation.
+
+- Ask MetaPavlusha to create, edit, move, link, archive or restore notes. It can inspect older versions, revert edits and soft-delete leaves. Ordinary profiles cannot grant themselves these tools. The system chat has no shell, workspace tools, Project Map or Project State.
+- MetaPavlusha can list conversations, read committed messages and tool results, and search them by literal text. It can edit global notes, its own notes and notes for an individual conversation. Use **Activity** for a summary and expand **Operations** in archived exchanges for full tool calls and results. Completed changes survive a later interruption.
+- **Privacy:** conversation titles, retrieved history, drafts and results can enter the system transcript. Deleting the source chat does not remove copies in the system transcript or shared notes. The transcript lives under `meta/` in the storage directory unless you use `--memory`. Disabling the system chat does not erase notes or published cores.
+- Notes and published cores are separate. For example, ask “Read the global core, preserve its contents and publish an updated version adding my preference for short replies.” The agent can use `context_read`, `context_prepare`, `context_validate` and `context_commit`. Publication checks the base version and size again. One draft per scope stays in RAM until replaced, committed or shut down. The web launcher currently limits each published core to 2,048 UTF-8 bytes. The Python maintenance interface accepts a custom token counter.
+- Local web conversations automatically receive nonempty global and individual cores as data immediately after system instructions, even without the Memory tools. This also applies in No history mode. MetaPavlusha receives the global core and its own individual core. Each conversation pins both versions at creation and again on context reset. The pins survive application restart. Remote profiles skip automatic core inclusion. Explicitly granted Memory tools can still send data to a remote model. Offline configuration preview excludes private memory content.
+
+Select **MetaPavlusha → Configure MetaPavlusha** to adjust the system chat and background sleep independently. Both start at **Low**, 2,048 output tokens and 120 seconds per model call. **Off** sends `reasoning_effort=none`. **Server default** omits the field. Support and reasoning token accounting depend on the backend. The client checks elapsed time on each stream line and applies a socket timeout. A blocked read may delay cancellation.
+
+The same dialog sets the system chat context thresholds and limits, plus the number of steps and serialized characters per sleep pass. Saving preserves current usage counters. The next pass uses the new settings. Settings persist in `meta/settings.json` unless launched with `--memory`. Explicit command-line budget values override saved fields at startup.
+
+### Sleep and background maintenance
+
+```bash
+./run-web.sh --sleep --sleep-idle 120
+```
+
+`--sleep` enables MetaPavlusha and one background worker. It requires a loopback model server. The idle delay defaults to 120 seconds and accepts 0 to 86400 seconds. Zero starts processing as soon as foreground work ends. The queue includes existing local chats and the system chat. The first run can process the entire saved history, including steps from earlier context epochs. Remote and offline profiles are skipped.
+
+Open **Memory maintenance** in the sidebar. **Run now** queues the selected conversation. **Pause all** interrupts automatic work until you resume it or restart the application. **Resume & run** resumes the queue and prioritizes this conversation. **Recent maintenance** shows completed batches, step ranges, core versions and short summaries. MetaPavlusha shows the last ten batches across conversations. Other chats show their own last five. Each new entry includes the requested reasoning level, elapsed time and reported output and reasoning tokens. An incomplete response leaves the checkpoint unchanged and requires a retry.
+
+- A turn threshold counts committed model generations since the last maintenance checkpoint in this epoch. A token threshold uses growth of the last reported input plus output since that checkpoint. Either threshold can start work before the idle delay expires. Missing token usage disables that check for the step.
+- A hard limit takes priority. The conversation stays blocked until all its committed steps have been processed. The worker then resets the context and activates the latest cores. Ordinary chats keep earlier messages visible. System chat messages move to **Chat archive**. Review any interrupted task and send a new message to continue. Tools are never automatically replayed. A normal background pass leaves the active context unchanged.
+- Foreground requests signal cancellation and wait for the background call to yield. Cancellation is cooperative. A blocked model connection may delay the handoff. Late responses are discarded. Pause, shutdown and deletion also invalidate in-flight results.
+- Each pass uses the MetaPavlusha backend with a separate bounded prompt containing the latest individual core and a configurable history slice. The default is up to eight committed steps or 6,000 serialized characters, whichever comes first. A step may be a tool call, result or reply. Long steps continue at a saved character offset. The background request has a single action, `maintenance_complete`. It can propose a replacement individual core, a short report and an optional new note for that same scope. It cannot issue shell commands, delete notes or publish global knowledge. Use the system conversation for those memory changes that require manual review.
+- SQLite commits the individual core, optional note, log and processing position atomically. The next launch reconstructs pending work from the saved history and checkpoints. With `--memory`, shutdown discards these data. Maintenance reports live outside the input history so they cannot trigger a new cycle. A failed batch pauses that conversation's queue. Check the model and storage and use **Retry**. Other conversations can continue.
 
 ## Conversations
 

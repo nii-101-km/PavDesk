@@ -46,8 +46,11 @@ async function api(name, data={}, signal) {
 function controls() {
   $('configure').hidden = !state?.configurable;
   $('configure').disabled = pending;
-  $('create').disabled = $('rename').disabled = !state || pending;
-  $('delete').disabled = !state || pending || state.busy;
+  $('configure-meta').hidden = !state?.meta_settings;
+  $('configure-meta').disabled = pending;
+  $('create').disabled = !state || pending;
+  $('rename').disabled = !state || pending || state.id === 'meta';
+  $('delete').disabled = !state || pending || state.busy || state.id === 'meta';
   const peer = state?.conversations.find(item => item.id === state.peer);
   $('both').hidden = !peer || state.busy;
   $('both').disabled = pending || peer?.busy || !$('input').value.trim();
@@ -58,6 +61,15 @@ function controls() {
   $('stop').disabled = pending || !!state?.stopping;
   $('new').disabled = !state || pending || state.busy;
   $('mode').disabled = $('new').disabled || !state?.can_switch_mode;
+  if (state?.sleep) {
+    const sleep = state.sleep;
+    $('sleep-now').disabled = pending || state.busy || sleep.selected || (!sleep.pending && !sleep.mandatory);
+    $('sleep-toggle').disabled = pending;
+    if (sleep.mandatory) {
+      $('new').disabled = !!sleep.pending || $('new').disabled;
+      $('both').disabled = $('send').disabled = true;
+    }
+  }
   $('inspect').disabled = !state?.message_count;
 }
 
@@ -67,6 +79,7 @@ function renderTurn(t, i) {
     card = document.createElement('article');
     card.innerHTML = '<div class="user"></div><div class="author"><svg><use href="#star"/></svg>Pavlusha</div>' +
       '<details><summary></summary><div class="thought"></div></details><div class="answer" dir="auto"></div><div class="note"></div>';
+    if (state.id === 'meta') card.querySelector('.author').lastChild.textContent = 'MetaPavlusha';
     $('turns').append(card);
   }
   card.classList.toggle('boundary', !!state.keeps_history && t.epoch !== (turns[i+1]?.epoch ?? state.epoch));
@@ -75,6 +88,17 @@ function renderTurn(t, i) {
   get('details').hidden = !t.reasoning;
   get('summary').textContent = t.status === 'generating' && !t.answer ? 'Thinking…' : 'Reasoning';
   get('.thought').textContent = t.reasoning;
+  if (t.operations && state.id !== 'meta') {
+    let details = get('.operations');
+    if (!details) {
+      details = document.createElement('details');
+      details.className = 'operations';
+      details.innerHTML = '<summary></summary><div class="thought"></div>';
+      get('.answer').before(details);
+    }
+    details.querySelector('summary').textContent = 'Operations · ' + t.operations.length;
+    details.querySelector('.thought').textContent = JSON.stringify(t.operations, null, 2);
+  }
   get('.answer').textContent = t.answer;
   get('.note').classList.toggle('failed', t.status === 'error');
   get('.note').textContent = t.error || (t.status === 'incomplete' ? 'Task interrupted · Completed steps remain in history' : '') || (t.status === 'stopped' ? 'Stopped · Excluded from context' :
@@ -89,6 +113,7 @@ function library(s) {
     const button = document.createElement('button');
     button.title = button.textContent = item.title;
     button.classList.toggle('busy', item.busy);
+    button.classList.toggle('meta', item.id === 'meta');
     button.setAttribute('aria-current', String(item.id === s.id));
     button.onclick = () => {
       if (item.id !== state.id) command('select', {id:item.id});
@@ -149,6 +174,35 @@ async function renderImage(s, switched) {
 $('expand-image').onclick = () => $('image-viewer').showModal();
 $('image-viewer').querySelector('button').onclick = () => $('image-viewer').close();
 
+function renderSleep(s) {
+  const job = s.sleep;
+  $('sleep').hidden = !job;
+  if (!job) return;
+  $('sleep-state').textContent = job.paused ? 'Paused for all conversations' :
+    job.active ? 'Processing · ' + job.active : job.error ? 'Needs attention' : job.mandatory ? 'Waiting for context rebuild' :
+    job.pending ? 'Waiting for idle time' : 'Up to date';
+  $('sleep-count').textContent = number(job.processed);
+  $('sleep-pending').textContent = number(job.pending) + (job.offset ? ' · partial step' : '');
+  $('sleep-error').textContent = job.error || (job.failures ? 'Failed conversations · ' + job.failures : '');
+  $('sleep-toggle').textContent = job.paused ? 'Resume all' : 'Pause all';
+  $('sleep-now').textContent = job.error ? 'Retry' : job.paused ? 'Resume & run' : 'Run now';
+  $('sleep-log').hidden = !job.recent.length;
+  $('sleep-items').replaceChildren(...job.recent.map(item => {
+    const row = document.createElement('p');
+    const end = item.through_turn + (item.partial ? 1 : 0);
+    const steps = item.after_turn + 1 === end ? end : (item.after_turn + 1) + '–' + end;
+    const time = new Date(item.created_at / 1e6).toLocaleString();
+    row.textContent = item.title + ' · ' + time + '\nSteps ' + steps + (item.partial ? ' (partial)' : '') +
+      ' · Core v' + item.core_version + '\n' + item.summary;
+    const m = item.metrics;
+    if (m) {
+      row.textContent += '\n' + (m.effort === 'none' ? 'Off' : m.effort) + ' · ' + m.seconds +
+        ' s · ' + number(m.completion_tokens) + ' output tokens · ' + number(m.reasoning_tokens) + ' reasoning';
+    }
+    return row;
+  }));
+}
+
 function render(s) {
   const switched = state?.id !== s.id;
   if (switched || state.revision !== s.revision) library(s);
@@ -159,6 +213,14 @@ function render(s) {
       if (!s.conversations.some(item => item.id === id)) drafts.delete(id);
     }
     $('input').value = drafts.get(s.id) || '';
+    const meta = s.id === 'meta';
+    $('input').setAttribute('aria-label', meta ? 'Message MetaPavlusha' : 'Message Pavlusha');
+    document.querySelector('#welcome h1').textContent = meta ? 'MetaPavlusha' : 'Hello, I’m Pavlusha.';
+    document.querySelector('#welcome p').textContent = meta ? 'Review notes, organize memory or prepare a new context.' : 'What would you like to work on?';
+    document.querySelectorAll('#prompts button').forEach((button, i) => {
+      button.textContent = meta ? ['Review memory', 'Find a note', 'Check a core'][i] :
+        ['Brainstorm ideas', 'Explain a concept', 'Help me write'][i];
+    });
     $('confirm').close();
     $('error').textContent = '';
     sessionStorage.setItem('conversation', s.id);
@@ -175,13 +237,15 @@ function render(s) {
   if (switched || state.project?.revision !== s.project?.revision) renderProject(s.project);
   if (switched || state.revision !== s.revision || JSON.stringify(state.shared) !== JSON.stringify(s.shared))
     renderCollaboration(s);
+  if (switched || state.revision !== s.revision) renderSleep(s);
   if (switched || state.image_version !== s.image_version) renderImage(s, switched);
   state = s;
+  metaHub.render(s, switched);
   $('welcome').hidden = turns.length > 0;
   s.turns.forEach((t,i) => renderTurn(t,s.start+i));
   if (follow) box.scrollTop = box.scrollHeight;
   $('status').textContent = s.stopping ? 'Stopping' : s.busy ? 'Generating' : s.waiting ? 'Waiting for reply' : 'Ready';
-  $('input').placeholder = s.waiting ? 'Reply to continue the task…' : 'Message Pavlusha…';
+  $('input').placeholder = s.id === 'meta' ? 'Message MetaPavlusha…' : s.waiting ? 'Reply to continue the task…' : 'Message Pavlusha…';
   $('mode').querySelector('[value=none]').disabled = !!s.interactive;
   $('status').classList.toggle('ready', !s.busy);
   $('model').textContent = s.model;
@@ -189,11 +253,20 @@ function render(s) {
   $('backend').textContent = s.backend === 'ninfer' ? 'NInfer' : 'Chat Completions';
   $('count').textContent = turns.filter(t => t.status==='complete' || t.status==='waiting').length;
   $('mode').value = s.mode;
-  $('description').textContent = s.can_switch_mode ? descriptions[s.mode] :
+  $('description').textContent = s.id === 'meta' ? (s.sleep ? 'System chat · Background maintenance enabled.' : 'System chat · Can read conversations and change memory. Runs only on request.') : s.can_switch_mode ? descriptions[s.mode] :
     'This server needs a restart to support switching modes without clearing the chat.';
   const last = s.keeps_history && turns.at(-1)?.epoch !== s.epoch ? {} : turns.at(-1) || {};
   for (const key of ['prompt_tokens','completion_tokens','reasoning_tokens']) $(key).textContent = number(last[key]);
   $('seconds').textContent = last.seconds == null ? '—' : last.seconds+' s';
+  const budget = s.budget;
+  const status = $('budget-status');
+  status.hidden = !budget || !(budget.token_limit || budget.turn_limit || budget.token_threshold || budget.turn_threshold);
+  if (!status.hidden) {
+    const usage = !budget.turns ? 'No request yet' : budget.tokens == null ? 'Token count unavailable' : number(budget.tokens) + ' tokens';
+    const note = budget.blocked ? (s.sleep ? ' · Maintenance required' : ' · Reset context to continue') :
+      (s.sleep ? s.sleep.due : budget.due) ? ' · Maintenance due' : '';
+    status.textContent = number(budget.turns) + (budget.turns === 1 ? ' turn · ' : ' turns · ') + usage + note;
+  }
   const n = last.prompt_tokens;
   $('window').textContent = (n == null ? '—' : number(n)) + ' / ' + number(s.capacity) + ' tokens';
   const percent = s.capacity && n != null ? n*100/s.capacity : null;
@@ -296,8 +369,11 @@ function confirmAction(name, label, question) {
   $('confirm').showModal();
   if (name === 'rename') $('name').select();
 }
+$('sleep-now').onclick = () => command('sleep_now');
+$('sleep-toggle').onclick = () => command(state.sleep.paused ? 'sleep_resume' : 'sleep_pause');
 $('new').onclick = () => confirmAction('reset', 'Reset context',
-  'Earlier messages will stay visible but leave the model context across all tabs.' +
+  (state.id === 'meta' ? 'This system chat will move to the chat archive. Other conversations will stay open.' :
+  'Earlier messages will stay visible but leave the model context across all tabs.') +
   (state.project ? ' The project plan and latest review will remain.' : '') +
   (state.peer ? ' Shared messages, the plan and votes will remain.' : ''));
 $('rename').onclick = () => confirmAction('rename', 'Rename conversation', 'Conversation title');
@@ -330,10 +406,47 @@ $('inspect').onclick = async () => {
 $('prompt').querySelector('button').onclick = () => $('prompt').close();
 document.querySelectorAll('#prompts button').forEach((button,i) => {
   button.onclick = () => {
-    $('input').value = ['Help me brainstorm ideas for ', 'Explain in simple terms how ', 'Help me write '][i];
+    $('input').value = state.id === 'meta' ?
+      ['Summarize the global memory without changing it.', 'Search global notes and the archive for ', 'Show the latest published global core.'][i] :
+      ['Help me brainstorm ideas for ', 'Explain in simple terms how ', 'Help me write '][i];
     resize();
     $('input').focus();
   };
 });
+const metaForm = $('meta-form');
+for (const mode of ['chat', 'sleep']) {
+  $(mode+'-generation').innerHTML = `
+    <label>Reasoning<select name="${mode}.effort">
+      <option value="default">Server default</option><option value="none">Off</option>
+      <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+    </select></label>
+    <label>Max output tokens<input name="${mode}.max_tokens" type="number" required min="1" max="1048576"></label>
+    <label>Timeout (seconds)<input name="${mode}.timeout" type="number" required min="1" max="3600"></label>`;
+}
+$('configure-meta').onclick = () => {
+  for (const [section, fields] of Object.entries(state.meta_settings)) {
+    for (const [name, value] of Object.entries(fields)) {
+      metaForm.elements.namedItem(section+'.'+name).value = value;
+    }
+  }
+  $('sleep-disabled').hidden = !!state.sleep;
+  $('meta-error').textContent = '';
+  $('meta-config').showModal();
+};
+$('meta-close').onclick = () => $('meta-config').close();
+metaForm.onsubmit = async event => {
+  event.preventDefault();
+  const settings = {chat:{}, sleep:{}, budget:{}};
+  for (const [key, value] of new FormData(metaForm)) {
+    const [section, name] = key.split('.');
+    settings[section][name] = name === 'effort' ? value : Number(value);
+  }
+  $('meta-save').disabled = true;
+  try {
+    await api('meta-settings', {id:'meta', settings});
+    $('meta-config').close();
+  } catch (e) { $('meta-error').textContent = e.message; }
+  finally { $('meta-save').disabled = false; }
+};
 controls();
 poll();

@@ -8,6 +8,7 @@ __pycache__/
 
 # Local conversations and model responses
 pavdesk-v1/
+memory-v1.sqlite3*
 
 # Python build outputs
 build/
