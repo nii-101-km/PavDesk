@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from pavlusha_core.adapters import ChatProvider, NInferAdapter
+from pavdesk_adapters import ChatProvider, NInferAdapter
 from pavlusha_core.types import AgentError
 from pavlusha_core.model_backend import ProviderContextOverflow, ProviderUnsupported
 
@@ -152,7 +152,7 @@ class NInferSnapshotTests(unittest.TestCase):
         with patch('urllib.request.urlopen', side_effect=[self.response({'data':[{'id':'model'}]}),
              urllib.error.HTTPError('http://local',501,'disabled',{},io.BytesIO())]):
             with self.assertRaises(ProviderUnsupported): self.adapter.save_context()
-        from pavlusha_core.adapters.ninfer import NInferSnapshot
+        from pavdesk_adapters.ninfer import NInferSnapshot
         snap = NInferSnapshot(2,self.digest,'keep.bin',12,64)
         with patch('urllib.request.urlopen', return_value=self.response({'id_slot':2,'filename':'keep.bin',
                    'session_digest':self.digest,'n_restored':11,'n_read':64})):

@@ -4,7 +4,7 @@ import json
 import os
 
 from pavdesk_memory.budget import Budget
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 
 
 OPTIONAL_TOOLS = ("web_get", "list_directory", "read_file", "find_text", "write_file",

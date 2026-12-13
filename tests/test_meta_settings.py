@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from pavdesk_conversations import Conversations
 from pavdesk_meta.settings import defaults, provider, SettingsError
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import AgentError
 
 
@@ -55,6 +55,6 @@ class MetaSettingsTests(unittest.TestCase):
             else:
                 self.assertEqual(payload["reasoning_effort"], effort)
             self.assertEqual(payload["max_tokens"], 2048)
-        with patch("pavlusha_core.adapters._chat.monotonic", side_effect=[0, 121]):
+        with patch("pavdesk_adapters._chat.monotonic", side_effect=[0, 121]):
             with self.assertRaisesRegex(AgentError, "timed out"):
                 chat.worker_completion([], on_delta=lambda *args: None)

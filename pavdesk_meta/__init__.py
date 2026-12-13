@@ -4,6 +4,7 @@ import json
 from pavdesk_modules import Assembly, Contribution
 from pavdesk_modules.builtin import StaticModule
 from pavdesk_modules.memory import MemoryCores, OFFSET
+from pavdesk_storage import resolve_storage
 from pavlusha_core import Agent, AllowTools, TaskLoop
 from pavlusha_core.tools import Outcome, TEXT, declare, finish_tool
 from pavlusha_core.types import AgentError
@@ -73,7 +74,7 @@ def build_agent(backend, admin, list_chats, read_history, *, storage=None, budge
     tools += tuple(extra_tools)
     assembly = Assembly([MemoryCores(admin.scopes["meta"]),
                          StaticModule("maintenance", Contribution(tools=tools))], budget=budget, tool_filter=tool_filter)
-    options = dict(system=SYSTEM, assembly=assembly, storage=storage,
+    options = dict(system=SYSTEM, assembly=assembly, storage=resolve_storage(storage),
                    policy=AllowTools(*(tool.name for tool in tools)))
     if isolated:
         from pavdesk_modules.isolated import IsolatedAgent

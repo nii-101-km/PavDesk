@@ -181,7 +181,7 @@ class LiveWorkspaceTests(unittest.TestCase):
         from urllib.error import HTTPError
         from urllib.request import Request, urlopen
         from pavdesk_web.server import create_server
-        from pavlusha_core.adapters import ChatProvider
+        from pavdesk_adapters import ChatProvider
         config = Configurator(defaults(), workdir=self.root)
         with Conversations(Mock(backend_name="test", model="test"), configurator=config) as chats, create_server(chats, 0) as server:
             Thread(target=server.serve_forever, daemon=True).start()

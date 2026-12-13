@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from jsonschema import ValidationError
+from pavdesk_storage import JsonStorage
 from pavlusha_core.types import AgentError, ProviderTurn
 from pavlusha_core.tools import Outcome, finish_tool, declare, TEXT
 from pavlusha_core import Agent, TaskLoop, Reply
@@ -84,13 +85,13 @@ class CoreTests(unittest.TestCase):
 
     def test_reset_and_restore(self):
         with TemporaryDirectory() as root:
-            agent = Agent(Script("yes"), storage=root)
+            agent = Agent(Script("yes"), storage=JsonStorage(root))
             agent.chat("secret")
             model = Script("next")
-            restored = Agent(model, storage=root)
+            restored = Agent(model, storage=JsonStorage(root))
             self.assertEqual(agent.state, restored.state)
             restored.reset_context()
-            fresh = Agent(model, storage=root)
+            fresh = Agent(model, storage=JsonStorage(root))
             self.assertEqual(fresh.state["session_id"], agent.state["session_id"])
             self.assertEqual(fresh.state["context_epoch"], 1)
             fresh.chat("new")
@@ -103,13 +104,13 @@ class CoreTests(unittest.TestCase):
 
         with TemporaryDirectory() as root:
             agent = Agent(Script(ACTION), tools=[declare("echo", "test", {"text": TEXT}, ("text",), fail)],
-                          storage=root, loop=TaskLoop(), allow=lambda a: True)
+                          storage=JsonStorage(root), loop=TaskLoop(), allow=lambda a: True)
             with self.assertRaises(RuntimeError):
                 agent.chat("go")
             with self.assertRaises(AgentError):
                 agent.chat("retry")
             with self.assertRaises(AgentError):
-                Agent(None, storage=root)
+                Agent(None, storage=JsonStorage(root))
             self.assertEqual(self.effects, [1])
 
     def test_manual_snapshot_is_detached(self):
@@ -166,7 +167,6 @@ class CoreTests(unittest.TestCase):
     def test_json_compatibility_both_directions(self):
         from pathlib import Path
         from pavdesk_storage.session import Session
-        from pavdesk_storage import JsonStorage
         with TemporaryDirectory() as root:
             directory = Path(root) / "pavdesk-v1"
             legacy = Session(directory, "pavdesk-conversation")
@@ -190,7 +190,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.effects, ["abc"])
 
     def test_ninfer_adapter_without_network(self):
-        from pavlusha_core.adapters import ChatProvider
+        from pavdesk_adapters import ChatProvider
         provider = ChatProvider("http://localhost/v1", "demo", "", 10, 0.1, 200, backend="ninfer")
         body = {"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]}
         with patch("urllib.request.urlopen", return_value=BytesIO(json.dumps(body).encode())) as send:

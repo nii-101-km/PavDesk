@@ -7,7 +7,7 @@ from pavdesk_config import ConfigError, Configurator, build_agent, defaults, pre
 from pavdesk_conversations import Conversations
 from pavdesk_memory import MemoryStore, Conflict
 from pavdesk_memory.budget import Budget, BudgetReached
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import ProviderTurn
 
 

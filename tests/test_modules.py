@@ -157,14 +157,26 @@ class ModuleTests(unittest.TestCase):
                 self.assertEqual(chats.prompt(key)[-1]["content"], f"MODULE counter:\n{number}")
 
     def test_cli_manifest(self):
-        from pavlusha_core.__main__ import main
+        from pavdesk_cli import main
         model = scripted(COUNT, FINISH)
         args = ["pavdesk", "--url", "http://localhost/v1", "--model", "demo", "--task",
                 "--modules", str(EXAMPLES / "task.modules.json"), "--allow-tool", "count", "--allow-tool", "finish"]
-        with (patch("sys.argv", args), patch("pavlusha_core.adapters.ChatProvider", return_value=model),
+        with (patch("sys.argv", args), patch("pavdesk_adapters.ChatProvider", return_value=model),
               patch("builtins.input", side_effect=["count", "/exit"]), patch("builtins.print") as output):
             main()
         output.assert_called_with("ok")
+
+    def test_cli_storage_directory_survives_restart(self):
+        from pavdesk_cli import main
+        with TemporaryDirectory() as root:
+            args = ["pavdesk", "--url", "http://localhost/v1", "--model", "demo", "--storage", root]
+            for question, answer in [("first", "one"), ("second", "two")]:
+                model = scripted(answer)
+                with (patch("sys.argv", args), patch("pavdesk_adapters.ChatProvider", return_value=model),
+                      patch("builtins.input", side_effect=[question, "/exit"]), patch("builtins.print")):
+                    main()
+            messages = model.worker_completion.call_args.args[0]
+            self.assertEqual([m["content"] for m in messages if m["role"] != "system"], ["first", "one", "second"])
 
     def test_post_commit_failure_preserves_visible_reply_and_reset(self):
         class Broken:

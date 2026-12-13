@@ -6,6 +6,7 @@ from time import monotonic
 
 from pavdesk_memory.budget import BudgetReached
 from pavdesk_modules.isolated import SandboxError
+from pavdesk_storage import resolve_storage
 from pavlusha_core import Agent, ChatContext, FullContext
 from pavlusha_core.model_backend import ProviderContextOverflow, WorkerStreamInterrupted
 from pavlusha_core.types import PostCommitError
@@ -22,7 +23,7 @@ class Conversation:
         self.task = task
         self.trace = trace
         self.activity = activity
-        self.agent = agent if agent is not None else Agent(backend, context=POLICIES[mode], storage=storage, assembly=assembly)
+        self.agent = agent if agent is not None else Agent(backend, context=POLICIES[mode], storage=resolve_storage(storage), assembly=assembly)
         self.condition = condition or Condition()
         self.on_busy_change = on_busy_change
         self.before_generation = before_generation

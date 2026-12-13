@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from pavdesk_config import ConfigError, Configurator, build_agent, defaults, validate
 from pavdesk_conversations import Conversations
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import AgentError, ProviderTurn
 
 

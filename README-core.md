@@ -2,6 +2,30 @@
 
 PavDesk runs independently with Python 3.10 or later. The core requires `jsonschema`. The optional CDP adapter uses `websocket-client`. The demo and tests run offline. Live chat needs a separately running model server.
 
+## Using the core independently
+
+Copy the [pavlusha_core](pavlusha_core/) directory, including its license, into a Python 3.10+ project. Install `jsonschema>=4.18,<5`. The core uses only the standard library and this dependency. The agent calls [ModelBackend.worker_completion](pavlusha_core/model_backend.py). A simple backend can run entirely in memory.
+
+```python
+from pavlusha_core import Agent
+from pavlusha_core.types import ProviderTurn
+
+class Echo:
+    def worker_completion(self, messages, **options):
+        return ProviderTurn(messages[-1]["content"], "", "stop")
+
+agent = Agent(Echo())
+assert agent.chat("Hello") == "Hello"
+```
+
+PavDesk supplies the [CLI](pavdesk_cli.py), [model adapters](pavdesk_adapters/), [disk storage](pavdesk_storage/) and tool modules. The [boundary tests](tests/test_core_boundary.py) check imports and run a copied core in an isolated interpreter.
+
+### Migrating existing code
+
+- Import `ChatProvider` and `NInferAdapter` from `pavdesk_adapters` instead of `pavlusha_core.adapters`.
+- Pass `storage=JsonStorage(directory)` to `Agent` where code previously passed a directory. Import `JsonStorage` from `pavdesk_storage`. Existing session files need no conversion.
+- Use `python -m pavdesk_cli` in place of `python -m pavlusha_core`. The `pavdesk` command, `./run-core.sh` and `./run-web.sh` keep their existing options.
+
 ## Install
 
 From the PavDesk checkout, create an isolated environment and install the project.
@@ -244,7 +268,7 @@ from pavdesk_storage import JsonStorage
 agent = Agent(model, storage=JsonStorage("./data"))
 ```
 
-The shorthand `Agent(model, storage="./data")` and the CLI option `--storage` use the same module. The files retain the `pavdesk-v1` format and Pavlusha’s internal metadata. The state API exposes `session_id`, `turn_id`, `context_epoch`, `context_start`, `history`, and `pending`.
+PavDesk resolves the CLI option `--storage` to a `JsonStorage` instance. Without a storage object, the core keeps the session in memory. The files retain the `pavdesk-v1` format and Pavlusha’s internal metadata. The state API exposes `session_id`, `turn_id`, `context_epoch`, `context_start`, `history`, and `pending`.
 
 To transfer a trusted snapshot between turns, import it into a fresh agent without storage.
 
@@ -539,7 +563,7 @@ For a structured request, `tools` contributes declarations. An optional `allowed
 
 Choose the loop when you create the agent. It stays fixed for the lifetime of that instance. The `set_loop` method has been removed. For a different role, create a separate agent with its own context and, if you enable storage, its own directory.
 
-The [demo](pavlusha_core/__main__.py) uses `TaskLoop` with the `count` and `finish` tools. The default `ChatLoop` handles text only.
+The [demo](pavdesk_cli.py) uses `TaskLoop` with the `count` and `finish` tools. The default `ChatLoop` handles text only.
 
 ## Add a loop
 
@@ -558,7 +582,7 @@ assert agent.chat("hello") == "HELLO"
 
 A text conversation follows `Message → Generate → Generated → Reply`. A tool call follows `Generate(structured=True) → Generated → Invoke → Result`. After a `Result`, the loop can request another generation or reply.
 
-The [demo](pavlusha_core/__main__.py) shows how to register the bundled `finish_tool()`. Supply tools explicitly. Register only trusted Python handlers and loops.
+The [demo](pavdesk_cli.py) shows how to register the bundled `finish_tool()`. Supply tools explicitly. Register only trusted Python handlers and loops.
 
 ## Tool permissions
 
@@ -578,7 +602,7 @@ The runtime validates each action, passes a detached copy to the policy, and req
 ## Current limitations
 
 - The prototype runs synchronously. Call `reset_context()` between messages. The default limit is 32 decisions per message. Background scheduling and automatic context window management are unavailable. The web server runs synchronous calls on a worker thread.
-- The runtime accepts PavDesk sessions. Import tools from `pavlusha_core.tools`, providers from `pavlusha_core.adapters`, and `ModelBackend` from `pavlusha_core.model_backend`. External Pavlusha task directories and third-party extension objects are unsupported.
+- The runtime accepts PavDesk sessions. Import tools from `pavlusha_core.tools`, providers from `pavdesk_adapters`, and `ModelBackend` from `pavlusha_core.model_backend`. External Pavlusha task directories and third-party extension objects are unsupported.
 - Tools can return JSON results, pause or finish a task. Model unloading, tool-result observations, and full Pavlusha module support are unavailable. If a tool raises an exception, `pending` blocks further execution. Check whether the operation took effect before starting another session.
 - Restoring history does not resume a loop midway through an operation. The agent sends the selected projection to the configured model server.
 

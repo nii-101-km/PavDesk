@@ -1,5 +1,8 @@
 """Optional PavDesk conversation storage using Pavlusha's v1 journal."""
+from os import PathLike
 from pathlib import Path
+
+from pavlusha_core.storage import SessionStorage
 
 from .session import Session
 
@@ -34,3 +37,8 @@ class JsonStorage:
         split = len(history) - active
         session.state.update(snapshot, archived_history=history[:split], history=history[split:])
         session.save()
+
+
+def resolve_storage(storage: SessionStorage | str | PathLike | None) -> SessionStorage | None:
+    """Accept a directory at PavDesk entry points or pass through a custom store."""
+    return JsonStorage(storage) if isinstance(storage, (str, PathLike)) else storage

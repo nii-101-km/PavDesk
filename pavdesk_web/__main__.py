@@ -2,7 +2,7 @@ import argparse
 import os
 from pathlib import Path
 
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import AgentError
 from pavdesk_config import Configurator, defaults, local_model
 from pavdesk_memory.budget import Budget

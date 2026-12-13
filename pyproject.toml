@@ -15,10 +15,13 @@ gui = ["Pillow>=9", "python-xlib>=0.33,<1"]
 browser = ["websocket-client>=1.8,<2"]
 
 [project.scripts]
-pavdesk = "pavlusha_core.__main__:main"
+pavdesk = "pavdesk_cli:main"
+
+[tool.setuptools]
+py-modules = ["pavdesk_cli"]
 
 [tool.setuptools.packages.find]
-include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_storage", "pavdesk_memory", "pavdesk_meta", "pavdesk_conversations", "pavdesk_modules", "pavdesk_modules.*", "pavdesk_config", "pavdesk_web"]
+include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_adapters", "pavdesk_storage", "pavdesk_memory", "pavdesk_meta", "pavdesk_conversations", "pavdesk_modules", "pavdesk_modules.*", "pavdesk_config", "pavdesk_web"]
 
 [tool.setuptools.package-data]
 pavdesk_modules = ["gui_browser.sh"]

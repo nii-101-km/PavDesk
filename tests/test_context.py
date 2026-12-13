@@ -4,7 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
+from pavdesk_storage import JsonStorage
 from pavlusha_core.types import AgentError, ProviderTurn
 from pavlusha_core.tools import Outcome, finish_tool, declare
 from pavlusha_core import Agent, ChatContext, CompletedTurn, FullContext, MemoryHistory, Reply, TaskLoop
@@ -48,8 +49,8 @@ class ContextTests(unittest.TestCase):
             return BytesIO(json.dumps(body).encode())
         with TemporaryDirectory() as root, patch("urllib.request.urlopen",
                 side_effect=[stream(), stream(), stream()]) as send:
-            Agent(provider, context=FullContext, storage=root).chat("q")
-            restored = Agent(provider, context=FullContext, storage=root)
+            Agent(provider, context=FullContext, storage=JsonStorage(root)).chat("q")
+            restored = Agent(provider, context=FullContext, storage=JsonStorage(root))
             restored.chat("q2")
             self.assertEqual(json.loads(send.call_args.args[0].data)["messages"], [
                 {"role": "user", "content": "q"},
@@ -105,14 +106,14 @@ class ContextTests(unittest.TestCase):
 
     def test_reset_boundary_survives_storage_import_and_mode_switch(self):
         with TemporaryDirectory() as root:
-            agent = Agent(model("a", "b", "c"), storage=root)
+            agent = Agent(model("a", "b", "c"), storage=JsonStorage(root))
             agent.chat("first")
             agent.reset_context()
             agent.chat("second")
             agent.reset_context()
             agent.reset_context()
             agent.chat("third")
-            restored = Agent(None, storage=root)
+            restored = Agent(None, storage=JsonStorage(root))
             self.assertEqual(restored.export_state(), agent.export_state())
             backend = model("d")
             fresh = Agent(backend)
@@ -125,11 +126,11 @@ class ContextTests(unittest.TestCase):
 
     def test_storage_and_mode_are_independent(self):
         with TemporaryDirectory() as root:
-            Agent(model("a"), storage=root).chat("first")
+            Agent(model("a"), storage=JsonStorage(root)).chat("first")
             single = model("b")
-            Agent(single, context=None, storage=root).chat("second")
+            Agent(single, context=None, storage=JsonStorage(root)).chat("second")
             self.assertEqual(len(request(single)), 1)
-            restored = Agent(None, storage=root)
+            restored = Agent(None, storage=JsonStorage(root))
             self.assertEqual([t["reply"] for t in restored.read_history()], ["a", "b"])
 
     def test_context_cannot_mutate_history_through_reader(self):

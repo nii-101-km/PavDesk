@@ -11,7 +11,7 @@ from pavdesk_config import ConfigError, Configurator, build_agent, defaults
 from pavdesk_conversations import Conversations
 from pavdesk_modules import gpu_shell, orchestration, processes
 from pavdesk_modules.sandbox import Workspace
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import AgentError, ProviderTurn
 
 

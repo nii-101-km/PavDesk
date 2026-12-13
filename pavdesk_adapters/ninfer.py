@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from uuid import uuid4
 import urllib.request
 
-from ..types import AgentError
-from ..model_backend import ProviderContextOverflow, ProviderUnsupported
+from pavlusha_core.types import AgentError
+from pavlusha_core.model_backend import ProviderContextOverflow, ProviderUnsupported
 from ._chat import ChatProvider
 from ._errors import _trim, chat_error
 

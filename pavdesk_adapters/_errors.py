@@ -1,7 +1,7 @@
 """Wire error decoding shared by backend adapters."""
 import json
-from ..types import AgentError
-from ..model_backend import ProviderContextOverflow
+from pavlusha_core.types import AgentError
+from pavlusha_core.model_backend import ProviderContextOverflow
 
 
 def _trim(text: str, limit: int) -> str:

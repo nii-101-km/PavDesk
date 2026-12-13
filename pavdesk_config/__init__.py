@@ -5,14 +5,15 @@ from copy import deepcopy
 from hashlib import sha256
 from urllib.parse import urlsplit
 
+from pavdesk_adapters import ChatProvider
 from pavdesk_memory.budget import Budget
 from pavdesk_modules import Assembly, android9, expert, programmatic
 from pavdesk_modules.memory import MemoryCores
 from pavdesk_modules.browser import BrowserConfig
 from pavdesk_modules.sandbox import Workspace
-from .catalog import CATALOG, FACTORIES, needs_workspace
+from pavdesk_storage import resolve_storage
 from pavlusha_core import Agent, AllowTools, ChatContext, FullContext, TaskLoop
-from pavlusha_core.adapters import ChatProvider
+from .catalog import CATALOG, FACTORIES, needs_workspace
 from .templates import ConfigError, Templates
 
 MODES = {"chat": ChatContext, "full": FullContext, "none": None}
@@ -147,7 +148,8 @@ def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None
     if memory and local_model(p["url"]) and not context["preview"]:
         assembly.add(MemoryCores(memory["conversation"]))
     return Agent(backend, system=p["system"], loop=TaskLoop() if p["loop"] == "task" else None,
-                 policy=AllowTools(*p["allow"]), assembly=assembly, context=MODES[p["context"]], storage=storage)
+                 policy=AllowTools(*p["allow"]), assembly=assembly, context=MODES[p["context"]],
+                 storage=resolve_storage(storage))
 
 
 class _PreviewWorkspace:
@@ -258,7 +260,7 @@ class Configurator:
         if self.available(p["url"]) and (not bound or (workspace_id and workspace_id == self.workspace_id(p))):
             return self.build(p, storage=storage, collaboration=collaboration, memory=memory, budget=budget, tool_filter=tool_filter)
         # Keep history readable if the user launches with a different remote server.
-        return Agent(_Offline(p), storage=storage, context=MODES[p["context"]])
+        return Agent(_Offline(p), storage=resolve_storage(storage), context=MODES[p["context"]])
 
     def preview(self, profile, *, tool_filter=None):
         return preview(self.validate(profile), browser=self.browser, android=self.android, tool_filter=tool_filter)

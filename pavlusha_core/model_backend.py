@@ -1,6 +1,6 @@
 """Backend-independent model contract and errors used by the controller."""
 from __future__ import annotations
-from typing import Any, Callable, ContextManager, Protocol
+from typing import Any, Callable, Protocol
 from .types import AgentError, ProviderTurn
 
 
@@ -47,19 +47,7 @@ class ContextSnapshots:
 
 
 class ModelBackend(Protocol):
-    backend_name: str
-    model: str | None
+    """Minimal interface required by Agent. Model discovery and KV management are optional."""
 
-    request_trace_marker: Callable | None
-
-    def resolve_model(self) -> str: ...
-    def discover_context_length(self) -> int: ...
     def worker_completion(self, messages: list[dict[str, Any]], *,
                           on_delta: Callable | None = None, **options: Any) -> ProviderTurn: ...
-    def stateless_completion(self, messages: list[dict[str, Any]], **options: Any) -> ProviderTurn: ...
-    def save_context(self):
-        """Save KV state or raise ProviderUnsupported; history remains controller-owned."""
-        ...
-    def restore_context(self, snapshot) -> None: ...
-    def context_snapshot_reference(self, snapshot) -> str | None: ...
-    def released_worker(self, *, restore_guard=None) -> ContextManager[None]: ...

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from pavdesk_config import Configurator, build_agent, defaults, preview
 from pavdesk_conversations import Conversations
 from pavdesk_modules.collaboration import Collaboration, TOOLS
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.model_backend import WorkerStreamInterrupted
 from pavlusha_core.types import ProviderTurn
 

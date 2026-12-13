@@ -7,9 +7,9 @@ import json
 import urllib.error
 import urllib.request
 from typing import Any
-from ..types import AgentError, ProviderTurn
+from pavlusha_core.types import AgentError, ProviderTurn
 from ._errors import chat_error
-from ..model_backend import ProviderUnsupported, WorkerStreamInterrupted
+from pavlusha_core.model_backend import ProviderUnsupported, WorkerStreamInterrupted
 
 
 class ChatProvider:

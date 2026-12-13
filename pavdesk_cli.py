@@ -2,10 +2,10 @@
 import argparse
 import os
 
-from .types import ProviderTurn
-from .tools import Outcome, finish_tool, declare
-
-from . import Agent, AllowTools, ChatContext, FullContext, TaskLoop
+from pavdesk_storage import resolve_storage
+from pavlusha_core import Agent, AllowTools, ChatContext, FullContext, TaskLoop
+from pavlusha_core.tools import Outcome, finish_tool, declare
+from pavlusha_core.types import ProviderTurn
 
 
 def demo():
@@ -70,7 +70,7 @@ def main():
         return demo()
     if not args.url or not args.model:
         parser.error("Provide --url and --model")
-    from .adapters import ChatProvider
+    from pavdesk_adapters import ChatProvider
     model = ChatProvider(args.url, args.model, os.getenv("PAVDESK_API_KEY", ""),
                          120, 0.3, 2048, backend=args.backend)
     if args.ninfer_snapshots:
@@ -88,7 +88,7 @@ def main():
             parser.error("Interactive requires Chat or Full context")
         if "project_state" in assembly.names and "finish" in assembly.names:
             parser.error("Project State already provides finish")
-    agent = Agent(model, storage=args.storage, context=contexts[args.context], assembly=assembly,
+    agent = Agent(model, storage=resolve_storage(args.storage), context=contexts[args.context], assembly=assembly,
                   loop=TaskLoop() if args.task else None, policy=AllowTools(*args.allow_tool))
     try:
         console(agent)

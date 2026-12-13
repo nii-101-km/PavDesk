@@ -15,7 +15,7 @@ from .tools import (
 from .context import ChatContext, Context, RequestContext
 from .history import CompletedTurn, History, MemoryHistory
 from .permissions import PermissionPolicy, resolve_policy
-from .storage import resolve_storage
+from .storage import SessionStorage
 
 from .loops import ChatLoop, Generate, Generated, Invoke, Message, Reply, Result
 
@@ -31,7 +31,7 @@ class Agent:
     def __init__(self, model: ModelBackend | None, *, loop=None, system="", tools=(),
                  assembly: TurnAssembly | None = None,
                  policy: PermissionPolicy | None = None, allow=None,
-                 storage=None, context: type[Context] | None = ChatContext,
+                 storage: SessionStorage | None = None, context: type[Context] | None = ChatContext,
                  history: type[History] = MemoryHistory, max_steps=32):
         self.model = model
         self.system = system
@@ -50,7 +50,9 @@ class Agent:
         if any(t.execution.release_model for t in self._tools):
             raise AgentError("Model release is unsupported")
         self._state = dict(session_id=uuid4().hex, turn_id=0, context_epoch=0, context_start=0, pending=None)
-        self._storage = resolve_storage(storage)
+        if storage is not None and not all(callable(getattr(storage, name, None)) for name in ("load", "save")):
+            raise TypeError("Pass a SessionStorage object with load() and save() methods or None")
+        self._storage = storage
         if self._storage is not None:
             snapshot = self._storage.load()
             if snapshot is not None:

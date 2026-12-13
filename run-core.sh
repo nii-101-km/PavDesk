@@ -13,4 +13,4 @@ if [[ ${1:-} == qwen4 ]]; then
     shift
     set -- --backend ninfer --url http://127.0.0.1:8080/v1 --model qwen4-35b-a3b "$@"
 fi
-exec "$interpreter" -B -m pavlusha_core "$@"
+exec "$interpreter" -B -m pavdesk_cli "$@"

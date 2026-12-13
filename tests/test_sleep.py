@@ -8,7 +8,7 @@ from pavdesk_config import Configurator, defaults
 from pavdesk_conversations import Conversations
 from pavdesk_memory import MemoryStore
 from pavdesk_memory.budget import Budget
-from pavlusha_core.adapters import ChatProvider
+from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import ProviderTurn
 
 
