@@ -12,6 +12,8 @@ from uuid import uuid4
 RECT = dict(x=0, y=0, w=1024, h=768)
 PROTOCOL = 106
 MAX_STEPS = 64
+WARMUP_SECONDS = 90
+ACTION_SECONDS = 20
 
 
 def rows_for(message):
@@ -106,14 +108,15 @@ def drive(ws, pointer, instruction):
     if receive("view_set")["capture"] != RECT:
         raise ValueError
     send("warmup", frame=pointer.capture())
-    receive("warmup_done", 30)
+    # Cold CUDA compilation can take longer than the entire mouse action.
+    receive("warmup_done", WARMUP_SECONDS)
     send("session_begin", session_id=session)
     receive("session_ready")
     send("instruction", session_id=session, text=instruction, frame_id=0)
     started = time.monotonic()
     frame = steps = 0
     status = "limit"
-    while frame < MAX_STEPS * stride and time.monotonic() - started < 20:
+    while frame < MAX_STEPS * stride and time.monotonic() - started < ACTION_SECONDS:
         # Keep exactly one prediction in flight. All intervening captures carry
         # mouse history, without requesting additional predictions.
         tick = time.monotonic()
@@ -132,7 +135,7 @@ def drive(ws, pointer, instruction):
             if action["step_status"] == "impossible":
                 status = "impossible"
                 break
-        if time.monotonic() - started >= 20:
+        if time.monotonic() - started >= ACTION_SECONDS:
             break
         pointer.play(rows[frame % stride])
         frame += 1

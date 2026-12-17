@@ -107,8 +107,11 @@ def _validate(content):
 
 def office(op, args):
     target = path(args["output_path"]) if "output_path" in args else None
-    if target and (target.exists() or target.suffix.lower() != "." + op[:3]):
-        raise ValueError("Choose a new file with the correct extension.")
+    if target and target.suffix.lower() != "." + op[:3]:
+        raise ValueError(f"Use an output_path ending in .{op[:3]}.")
+    if target and target.exists():
+        raise ValueError(f"File exists. Choose a new output_path such as {target.stem}_v2{target.suffix} "
+                         "in the same directory and report the new path.")
     if op == "odt_create":
         program = "/opt/_writer.py"
         request = dict(output=args["output_path"], paragraphs=args["paragraphs"], font="Liberation Serif",
@@ -145,6 +148,10 @@ def office(op, args):
             request["edits"] = args["edits"]
             if any(len(set(edit) & {"value", "formula"}) != 1 for edit in args["edits"]):
                 raise ValueError("Supply either value or formula for each edit.")
+            for edit in request["edits"]:
+                if "formula" in edit and not edit["formula"].startswith("="):
+                    raise ValueError(f"{edit['cell']}: start a formula with '=' and separate arguments "
+                                     "with ';', e.g. =ROUNDUP(A1/B1;0). Use value for plain text.")
         if target:
             request["output"] = "/tmp/result.ods"
     proc = subprocess.run(["/usr/bin/python3", "-I", program], input=json.dumps(request), text=True,
@@ -152,6 +159,10 @@ def office(op, args):
     if proc.returncode:
         raise ValueError("LibreOffice failed. Check input, system Python UNO and LibreOffice installation.")
     result = json.loads(proc.stdout)
+    if "error" in result:
+        return result
+    if op != "odt_create":
+        result["engine"] = "LibreOffice Calc (headless UNO)"
     if target:
         if op != "odt_create":
             write(target, read(Path(request["output"]), 25_000_000), limit=25_000_000)

@@ -13,17 +13,31 @@ def create_server(app, port=8766):
     """Adapted from the base Pavlusha web launcher's host and token checks."""
     token = secrets.token_urlsafe(32)
     private = bool(app.has_meta or (app.configurator and (app.configurator.workspace or app.configurator.browser)))
-    assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-              "/meta.js": ("meta.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/config.js": ("config.js", "text/javascript")}
+    assets = {
+        "/": ("index.html", "text/html"),
+        "/app.js": ("app.js", "text/javascript"),
+        "/meta.js": ("meta.js", "text/javascript"),
+        "/style.css": ("style.css", "text/css"),
+        "/config.js": ("config.js", "text/javascript"),
+        "/club.webp": ("club.webp", "image/webp"),
+        "/pavlusha.webp": ("pavlusha.webp", "image/webp"),
+        "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
 
         def reply(self, status, value, mime="application/json"):
-            body = (json.dumps(value) if mime == "application/json" else value).encode()
+            if mime == "application/json":
+                value = json.dumps(value)
+            if isinstance(value, bytes):
+                body = value
+            else:
+                body = value.encode()
+                mime += "; charset=utf-8"
             self.send_response(status)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -46,7 +60,10 @@ def create_server(app, port=8766):
             if self.path not in assets:
                 return self.reply(404, {})
             file, mime = assets[self.path]
-            text = files("pavdesk_web").joinpath(file).read_text(encoding="utf-8")
+            asset = files("pavdesk_web").joinpath(file)
+            if mime.startswith("image/"):
+                return self.reply(200, asset.read_bytes(), mime)
+            text = asset.read_text(encoding="utf-8")
             self.reply(200, text.replace("__TOKEN__", "" if private else token), mime)
 
         def do_POST(self):

@@ -63,6 +63,26 @@ class DexterTests(unittest.TestCase):
                 rows_for({"rows": bad})
 
     @unittest.skipUnless(os.getenv("PAVDESK_TEST_DEXTER"), "requires dexter extra, Xvfb and xev")
+    def test_cold_warmup_has_separate_timeout_before_any_input(self):
+        import msgpack
+        from pavdesk_modules._dexter_client import drive, RECT
+
+        ws, pointer = Mock(), Mock()
+        pointer.capture.return_value = b"frame"
+        ws.recv.side_effect = [
+            msgpack.packb(dict(type="server_config", control_hz=30, protocol_version=106,
+                               combine={"name": "play_steps"}, image_schedule={"request_stride": 4})),
+            msgpack.packb(dict(type="view_set", capture=RECT)),
+            TimeoutError(),
+        ]
+        with self.assertRaises(TimeoutError):
+            drive(ws, pointer, "Click Apply")
+        self.assertEqual(ws.recv.call_args.kwargs["timeout"], 90)
+        self.assertEqual([msgpack.unpackb(call.args[0])["type"] for call in ws.send.call_args_list],
+                         ["config", "view", "warmup"])
+        pointer.play.assert_not_called()
+
+    @unittest.skipUnless(os.getenv("PAVDESK_TEST_DEXTER"), "requires dexter extra, Xvfb and xev")
     def test_private_display_over_websocket(self):
         import io
         import msgpack

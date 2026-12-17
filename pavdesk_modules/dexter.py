@@ -7,6 +7,7 @@ import sys
 import time
 
 from pavlusha_core.tools import Outcome, declare
+from ._dexter_client import ACTION_SECONDS, WARMUP_SECONDS
 from .assembly import Contribution
 from .builtin import StaticModule
 
@@ -19,7 +20,7 @@ def _run(display, port, instruction, cancelled):
     payload = json.dumps(dict(port=port, instruction=instruction,
                               key=os.getenv("DEXTER_SERVER_KEY"))).encode()
     command = [sys.executable, "-IB", str(Path(__file__).with_name("_dexter_client.py"))]
-    deadline = time.monotonic() + 55
+    deadline = time.monotonic() + WARMUP_SECONDS + ACTION_SECONDS + 10
     with subprocess.Popen(command, env=display.environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=True) as child:
         try:

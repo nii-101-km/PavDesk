@@ -10,7 +10,7 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--accent)}
 header,.brand,.bar,.heading,.row,#status{display:flex;align-items:center}
 header{height:68px;flex:none;background:white;border-bottom:1px solid var(--line);padding:0 24px;gap:12px}
 .brand{font-size:21px;font-weight:680;letter-spacing:-.8px;gap:9px}
-.brand svg{height:31px;width:31px;color:var(--accent)}
+.brand img{border-radius:26%}
 #status{gap:7px;margin-right:auto;border-left:1px solid var(--line);padding-left:17px;margin-left:6px;color:var(--sub);font-size:13px}
 #status:before{content:"";height:7px;width:7px;border-radius:50%;background:#c59e51}
 #status.ready:before{background:#269e72}
@@ -20,7 +20,7 @@ main{display:flex;min-height:0;flex:1}
 #chat{flex:1;min-width:0;display:flex;flex-direction:column}
 #scroll{overflow:auto;flex:1;display:flex;flex-direction:column;scrollbar-gutter:stable both-edges}
 #welcome{text-align:center;margin:auto;padding:30px 12px}
-#art{width:213px;height:125px;color:#0c775f;stroke-width:.84;display:block;margin:auto}
+#art{display:block;width:clamp(98px,22dvh,184px);height:auto;margin:auto;border-radius:26%;box-shadow:0 10px 24px #57230a20}
 h1{font-size:clamp(28px,3vw,42px);line-height:1.2;font-weight:570;letter-spacing:-.05em;margin:19px 0 8px}
 p{margin:0;color:var(--sub)}
 #welcome p{font-size:17px}
@@ -80,7 +80,7 @@ header{padding:0 12px;gap:6px}
 #status{font-size:11px;padding-left:9px;margin-left:2px}
 #new{font-size:0;gap:0;padding:9px}
 .brand{font-size:18px;gap:4px}
-#art{height:95px}
+.brand img{width:30px;height:30px}
 #prompts{margin-top:18px;gap:6px}
 #prompts button{font-size:12px;padding:8px 10px}
 footer{padding-bottom:10px}

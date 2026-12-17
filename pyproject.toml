@@ -26,5 +26,5 @@ include = ["pavlusha_core", "pavlusha_core.*", "pavdesk_adapters", "pavdesk_stor
 
 [tool.setuptools.package-data]
 pavdesk_modules = ["gui_browser.sh"]
-pavdesk_web = ["*.html", "*.css", "*.js"]
+pavdesk_web = ["*.html", "*.css", "*.js", "*.svg", "*.webp"]
 pavlusha_core = ["PAVLUSHA-LICENSE.txt"]

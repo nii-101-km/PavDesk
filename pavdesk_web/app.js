@@ -18,21 +18,6 @@ let polling;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const number = n => n == null ? '—' : n.toLocaleString('en-US');
 
-// A small wireframe waveform, drawn without external assets.
-for (let i=0; i<32; i++) {
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  const phase = i / 31;
-  const points = [];
-  for (let x=-105; x<=105; x+=2) {
-    const t = x / 105;
-    const wave = Math.sin(t*5.4 - phase*3.1 + 1.55);
-    const y = (wave*39 + 32*(phase-.5)) * Math.pow(1-t*t,1.8);
-    points.push(x + ',' + y.toFixed(2));
-  }
-  path.setAttribute('d', 'M' + points.join(' L'));
-  $('art').append(path);
-}
-
 async function api(name, data={}, signal) {
   const response = await fetch('/api/'+name, {
     signal, method:'POST', headers:{'Content-Type':'application/json','X-PavDesk-Token':token},
@@ -221,6 +206,7 @@ function render(s) {
     $('input').value = drafts.get(s.id) || '';
     const meta = s.id === 'meta';
     $('input').setAttribute('aria-label', meta ? 'Message MetaPavlusha' : 'Message Pavlusha');
+    $('art').src = meta ? '/club.webp' : '/pavlusha.webp';
     document.querySelector('#welcome h1').textContent = meta ? 'MetaPavlusha' : 'Hello, I’m Pavlusha.';
     document.querySelector('#welcome p').textContent = meta ? 'Review notes, organize memory or prepare a new context.' : 'What would you like to work on?';
     document.querySelectorAll('#prompts button').forEach((button, i) => {

@@ -54,6 +54,8 @@ window.add(browser)
 window.show_all()
 browser.load_uri(sys.argv[1])
 wait_for("document.querySelector('#list button') && !document.querySelector('#create').disabled")
+wait_for("document.querySelector('.brand img').naturalWidth && document.querySelector('#art').naturalWidth")
+assert evaluate("document.querySelector('link[rel=icon]').getAttribute('href')") == "/favicon.svg"
 evaluate("""
 window.el = id => document.getElementById(id);
 window.typeText = text => {

@@ -12,7 +12,8 @@ LIMIT = dict(POSITIVE, maximum=200)
 CELL = {"type": "string", "pattern": "^[A-Z]{1,3}[1-9][0-9]{0,6}$"}
 EDITS = {"type": "array", "minItems": 1, "maxItems": 128,
          "items": {"type": "object", "additionalProperties": False, "required": ["sheet", "cell"],
-                   "properties": {"sheet": TEXT, "cell": CELL, "formula": TEXT,
+                   "properties": {"sheet": TEXT, "cell": CELL,
+                                  "formula": dict(TEXT, description="Calc syntax with = and semicolons, e.g. =MAX(0;D2-C2)"),
                                   "value": {"type": ["string", "number", "null"]}}}}
 PROPS = {
     "list_directory": ("List up to 200 entries in a folder. Default is the workspace root.", {"path": TEXT}, ()),

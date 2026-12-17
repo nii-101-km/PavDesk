@@ -170,6 +170,8 @@ class LiveWorkspaceTests(unittest.TestCase):
         def run(op, **args):
             result = self.workspace.call(op, args, writable="output_path" in args, timeout=55)
             self.assertNotIn("error", result)
+            if op.startswith("ods_"):
+                self.assertEqual(result["engine"], "LibreOffice Calc (headless UNO)")
             return result
         run("odt_create", output_path="test.odt", paragraphs=[{"text": "Test Writer"}])
         with ZipFile(self.root/"test.odt") as doc:
@@ -188,6 +190,18 @@ class LiveWorkspaceTests(unittest.TestCase):
         cells = run("ods_read", path="stock.ods", sheet="Stock", range="A1:A3")["cells"]
         self.assertEqual([cell["value"] for cell in cells], [17, 25, 42])
         self.assertEqual(cells[-1]["formula"], "=A1+A2")
+        for formula in ("MAX(0,A1)", "=MAX(0,A1)"):
+            bad = self.workspace.call("ods_create", dict(output_path="retry.ods",
+                edits=[dict(sheet="Sheet1", cell="B1", formula=formula)]), writable=True, timeout=55)
+            self.assertIn("B1", bad["error"])
+            self.assertFalse((self.root / "retry.ods").exists())
+        run("ods_create", output_path="retry.ods", edits=[
+            dict(sheet="Sheet1", cell="B1", formula="=ROUNDUP(MAX(0;A1)/10;0)"),
+            dict(sheet="Sheet1", cell="A1", value=21)])
+        cells = run("ods_read", path="retry.ods", sheet="Sheet1", range="B1")["cells"]
+        self.assertEqual((cells[0]["type"], cells[0]["value"]), ("FORMULA", 3))
+        missing = self.workspace.call("ods_read", dict(path="retry.ods", sheet="Missing", range="A1"), timeout=55)
+        self.assertIn("ods_inspect", missing["error"])
 
     def test_image_preview_reaches_only_next_call(self):
         import base64
@@ -204,6 +218,7 @@ class LiveWorkspaceTests(unittest.TestCase):
 
     def test_private_web_entry_and_real_workspace_request(self):
         from threading import Thread
+        from importlib.resources import files
         from urllib.error import HTTPError
         from urllib.request import Request, urlopen
         from pavdesk_web.server import create_server
@@ -221,6 +236,11 @@ class LiveWorkspaceTests(unittest.TestCase):
             try:
                 with urlopen(url, timeout=4) as response:
                     self.assertNotIn(token, response.read().decode())
+                for asset, mime in (("club.webp", "image/webp"), ("pavlusha.webp", "image/webp"),
+                                    ("favicon.svg", "image/svg+xml")):
+                    with urlopen(url + asset, timeout=4) as response:
+                        self.assertEqual(response.headers.get_content_type(), mime)
+                        self.assertEqual(response.read(), files("pavdesk_web").joinpath(asset).read_bytes())
                 with self.assertRaises(HTTPError) as error:
                     send("state", auth="")
                 self.assertEqual(error.exception.code, 403)

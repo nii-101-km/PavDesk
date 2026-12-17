@@ -58,6 +58,8 @@ def main(request):
                     sheets.append({'name':name,'rows':area.EndRow+1,'columns':area.EndColumn+1})
                 return {'sheets':sheets}
             if request['action'] == 'read':
+                if not doc.Sheets.hasByName(request['sheet']):
+                    return {'error': 'Unknown sheet. Use ods_inspect to list sheet names.'}
                 sheet = doc.Sheets.getByName(request['sheet'])
                 area = sheet.getCellRangeByName(request['range'])
                 addr = area.getRangeAddress()
@@ -71,17 +73,28 @@ def main(request):
                             'value': cell.Value if kind in ('VALUE', 'FORMULA') else (cell.String if kind == 'TEXT' else None),
                             'display': cell.String, 'error': cell.Error})
                 return {'cells': cells}
+            formulas = {}
             for edit in request.get('edits', []):
+                if not doc.Sheets.hasByName(edit['sheet']):
+                    return {'error': 'Unknown sheet. Check the sheet name in edits.'}
                 cell = doc.Sheets.getByName(edit['sheet']).getCellRangeByName(edit['cell'])
+                key = (edit['sheet'], edit['cell'])
                 if 'formula' in edit:
                     cell.Formula = edit['formula']
-                elif edit['value'] is None:
+                    formulas[key] = cell
+                    continue
+                formulas.pop(key, None)
+                if edit['value'] is None:
                     cell.clearContents(23)
                 elif isinstance(edit['value'], str):
                     cell.String = edit['value']
                 else:
                     cell.Value = float(edit['value'])
             doc.calculateAll()
+            for (sheet, address), cell in formulas.items():
+                if cell.Type.value != 'FORMULA' or cell.Error:
+                    return {'error': f'Invalid Calc formula at {sheet}.{address} (error {cell.Error}). '
+                            "Use '=' and ';' between arguments, e.g. =MAX(0;D2-C2). No file saved."}
             doc.storeAsURL(Path(request['output']).as_uri(),
                 (prop('FilterName', 'calc8'), prop('Overwrite', False)))
             if request['action'] == 'create':

@@ -25,6 +25,18 @@ class ConversationTests(unittest.TestCase):
             state = app.snapshot(key, after=state["version"], revision=state["revision"])
         self.assertEqual(state["turns"][-1]["status"], "complete")
 
+    def test_loop_limit_is_distinct_from_provider_failure(self):
+        with Conversations(self.model) as app:
+            key = app.snapshot()["id"]
+            app._entries[key].chat.agent.max_steps = 1
+            app.command(key, "chat", {"text": "Test"})
+            with app._condition:
+                self.assertTrue(app._condition.wait_for(lambda: not app.snapshot(key)["busy"], 4))
+            turn = app.snapshot(key)["turns"][-1]
+            self.assertEqual(turn["status"], "incomplete")
+            self.assertIn("step limit", turn["error"])
+            self.model.worker_completion.assert_called_once()
+
     def test_legacy_messages_restore_across_reset(self):
         with Conversations(self.model, storage=self.root) as app:
             key = app.snapshot()["id"]

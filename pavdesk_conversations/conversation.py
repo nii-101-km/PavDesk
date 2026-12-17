@@ -9,7 +9,7 @@ from pavdesk_modules.isolated import SandboxError
 from pavdesk_storage import resolve_storage
 from pavlusha_core import Agent, ChatContext, FullContext
 from pavlusha_core.model_backend import ProviderContextOverflow, WorkerStreamInterrupted
-from pavlusha_core.types import OutputLimitReached, PostCommitError, ToolDenied
+from pavlusha_core.types import OutputLimitReached, PostCommitError, StepLimitReached, ToolDenied
 
 DENIED_MESSAGE = "Tool not permitted. Check the conversation permissions."
 POLICIES = {"chat": ChatContext, "full": FullContext, "none": None}
@@ -205,6 +205,8 @@ class Conversation:
                           error="Reply recorded, but a module failed. Check module settings.")
         except ToolDenied:
             result = dict(status="error", error=DENIED_MESSAGE)
+        except StepLimitReached:
+            result = dict(status="incomplete", error="Loop step limit reached. Check completed actions before continuing.")
         except OutputLimitReached:
             result = dict(status="incomplete", error="Output token limit reached. Try a shorter request or raise Max output tokens.")
         except ProviderContextOverflow:

@@ -20,7 +20,10 @@ Hypothesis (Предположение) is a useful inference with concrete grou
 Agreement between agents, repetition, previous memory and a finish result echoing a report are not verification.
 In particular, record a suspected bug inferred from reading code as a hypothesis, even if reviewers call it proven.
 Give the basis, checks actually performed and their outcomes, and contrary evidence. Distinguish reading a test
-from running it. Attribute each check to its source. Use the latest evidence: replace stale "untested" wording
+from running it. Separate who relayed a report from who performed the check. The user role identifies
+the channel, not the operator. For a forwarded or independent check, cite the report and use neutral
+wording ("в переданном отчёте") unless its author is explicitly identified. Do not infer the human
+user performed it from first-person wording in a relayed report. Use the latest evidence: replace stale "untested" wording
 once a run is reported. Identify who checked what. Do not infer manual or automated execution unless stated.
 Keep each note about one claim. A peer report alone remains a hypothesis, including in the core.
 Never invent tests, outcomes or counts.

@@ -321,7 +321,7 @@ Profiles cannot choose a host path. Templates are reusable in the workspace sele
 | GUI | Run a workspace command on a private 800×600 display, inspect screenshots and send mouse and keyboard input. Requires a vision-capable model. |
 | Images | `view_image` sends a scaled JPEG preview of a local PNG, JPEG or WebP to the next model call. Requires Pillow in system Python and a vision-capable model. The saved tool result contains metadata only. |
 | Draw.io | `drawio_save` validates uncompressed XML and creates an editable diagram. Desktop export is not included. |
-| Office | `odt_create`, `ods_create`, `ods_inspect`, `ods_read` and `ods_edit` use headless LibreOffice with system Python UNO. With both `ods_create` and `ods_edit` granted, pass initial values and formulas in `edits` when creating a workbook. Editing an existing file requires a matching source revision and a new destination. Reads cover up to 256 cells. |
+| Office | `odt_create`, `ods_create`, `ods_inspect`, `ods_read` and `ods_edit` use headless LibreOffice with system Python UNO. With both `ods_create` and `ods_edit` granted, pass initial values and formulas in `edits` when creating a workbook. Use Calc formulas such as `=ROUNDUP(A1/B1;0)` with a leading equals sign and semicolon separators. The worker checks edited formulas after recalculation. A rejected formula leaves the destination available for a corrected attempt. Editing an existing file requires a matching source revision and a new destination. Reads cover up to 256 cells. |
 | Expert | `ask_expert` sends the supplied question and context to a separate consultant. Web profiles use a loopback Chat Completions endpoint without a key. The trusted CLI factory `pavdesk_modules.expert:create_extension` requires explicit `allow_network` to send requests. |
 
 File content, map entries, command output and previews can reach the configured model. **Allow shell**, **Allow process_start**, **Allow execute_program**, **Allow gui_start** and **Allow shell_gpu** each grant arbitrary commands in the sandbox, including deletion and replacement of workspace files, regardless of individual Files permissions. Grants apply to every invocation. There is no interactive approval dialog. Do not mount folders containing secrets or untrusted links to important data. The sandbox exposes system directories read-only, including `/etc`. It does not impose disk, CPU or memory quotas.
@@ -496,7 +496,7 @@ mkdir -p "$HOME/pavdesk-work"
 2. In **Configure Pavlusha**, select **Task**, **Finish**, **GUI** and **Dexter**. Grant `finish`, `gui_start`, `view_gui`, `gui_act` and `gui_close`. Use a vision-capable planner. Leave unrelated tools disabled.
 3. Start an application with `gui_start`. Give `gui_act` one short English mouse instruction at a time. This grant authorizes movement, clicks, dragging and scrolling independently of the direct coordinate tools. Keyboard actions still need separate grants. Check the returned screen before repeating a gesture.
 
-Only the launch-selected loopback port can receive frames. Saved profiles are bound to that port and workspace. One action uses a fresh connection, with up to 64 prediction steps and a 20-second loop budget after warmup. Stop interrupts the helper. Partial actions can already have taken effect. Never expose sensitive windows or files to an untrusted server.
+Only the launch-selected loopback port can receive frames. Saved profiles are bound to that port and workspace. One action uses a fresh connection, with up to 90 seconds for model warmup followed by up to 64 prediction steps within a separate 20-second loop budget. Stop interrupts the helper. Partial actions can already have taken effect. Never expose sensitive windows or files to an untrusted server.
 
 For the CLI, load [dexter.modules.json](examples/dexter.modules.json) with GUI before Dexter. CLI grants come from the launch command.
 
@@ -653,7 +653,7 @@ The runtime validates each action, passes a detached copy to the policy, and req
 
 ## Current limitations
 
-- The prototype runs synchronously. Call `reset_context()` between messages. The default limit is 32 decisions per message. Background scheduling and automatic context window management are unavailable. The web server runs synchronous calls on a worker thread.
+- The standalone core runs synchronously. Call `reset_context()` between messages when a fresh context is needed. The default limit is 32 decisions per message. The web application owns the optional maintenance scheduler. The web server runs synchronous calls on a worker thread.
 - The runtime accepts PavDesk sessions. Import tools from `pavlusha_core.tools`, providers from `pavdesk_adapters`, and `ModelBackend` from `pavlusha_core.model_backend`. External Pavlusha task directories and third-party extension objects are unsupported.
 - Tools can return JSON results, pause or finish a task. Model unloading, tool-result observations, and full Pavlusha module support are unavailable. If a tool raises an exception or returns an invalid result, `pending` blocks further execution, including after restart. Check whether the operation took effect before starting another session.
 - Restoring history does not resume a loop midway through an operation. The agent sends the selected projection to the configured model server.

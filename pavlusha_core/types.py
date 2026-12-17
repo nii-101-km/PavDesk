@@ -11,6 +11,10 @@ class ToolDenied(AgentError):
     """The permission policy rejected a validated action before dispatch."""
 
 
+class StepLimitReached(AgentError):
+    """The loop used its decision budget before returning a reply."""
+
+
 class OutputLimitReached(AgentError):
     """The provider exhausted the output budget without a complete response."""
 

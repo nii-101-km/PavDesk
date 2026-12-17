@@ -7,7 +7,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
-from .types import AgentError, OutputLimitReached, PostCommitError, ToolDenied
+from .types import AgentError, OutputLimitReached, PostCommitError, StepLimitReached, ToolDenied
 from .model_backend import ModelBackend, WorkerStreamInterrupted
 from .tools import (
     InvocationContext, Outcome, TurnView, freeze_tools, validate_controls,
@@ -367,7 +367,7 @@ class Agent:
                     # An extension requested an updated prompt. Keep the same input
                     # and count this attempt against the normal loop limit.
                     if step + 1 == self.max_steps:
-                        raise AgentError("Loop step limit reached during prompt refresh")
+                        raise StepLimitReached("Loop step limit reached during prompt refresh")
                     continue
                 response, view = generation
                 event = Generated(response.content)
@@ -382,4 +382,4 @@ class Agent:
                 response = view = None
             else:
                 raise AgentError("Invalid loop transition")
-        raise AgentError("Loop step limit reached")
+        raise StepLimitReached("Loop step limit reached")

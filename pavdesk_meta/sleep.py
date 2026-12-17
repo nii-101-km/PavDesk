@@ -198,7 +198,10 @@ def _propose(model, batch, admin, cancelled, *, self_review, metrics, isolated, 
             "and links it to your fact. Assess the central claim in the title. Preserve any unresolved "
             "side questions in the core. Choose 'none' if uncertain, unrelated, or only part of the "
             "central claim is contradicted. Failure to reproduce an intermittent issue, an assistant's "
-            "retraction alone or a request to archive is insufficient."
+            "retraction alone or a request to archive is insufficient. Do not copy an active hypothesis "
+            "into a second note. If a later report only changes its relevance or scope, keep the "
+            "original hypothesis and record the new scoped fact under a distinct title with its source. "
+            "If nothing new is established, omit the note."
         )
     if compact:
         system += (f" The previous attempt exceeded the byte limit. Rewrite the core in at most {max_chars} "
