@@ -82,3 +82,7 @@ The order needs eight packs costing 4,605 rubles, leaving 395 rubles. Count move
 For a local model, `--meta` enables the memory conversation and `--sleep` also enables automatic maintenance. These modes need Linux with Bubblewrap and working user namespaces. Review the [security model](README-core.md#security) before granting tools access to real files.
 
 Run `./run-core.sh test` for the default test suite. Live integrations are opt-in. The [technical guide](README-core.md) covers setup, limitations and source attribution.
+
+## License
+
+PavDesk is available under the [MIT License](LICENSE). The standalone core includes the [original Pavlusha MIT notice](pavlusha_core/PAVLUSHA-LICENSE.txt).
