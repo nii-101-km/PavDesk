@@ -447,10 +447,12 @@ class GuiRuntime:
             pass
         return self._process_state()
 
-    def _capture(self, gesture: dict[str, Any] | None) -> bytes:
+    def _capture(self, gesture: dict[str, Any] | None) -> bytes | None:
         if self.display is None:
             raise GuiError("GUI session is not active")
         data = self.display.action({"action": "screenshot"}, GUI_HELPER_TIMEOUT)
+        if data == b"NO_WINDOW":
+            return None
         if not data or len(data) > MAX_IMAGE_BYTES or not data.startswith(b"\x89PNG\r\n\x1a\n"):
             raise GuiError("invalid or oversized GUI screenshot")
         return annotate_png(data, gesture)
@@ -482,7 +484,6 @@ class GuiRuntime:
                 "action": "gui_start", "state": "alive", "command": data["command"],
                 "network": data["network"], "delay": data["delay"],
                 "display": {"width": WIDTH, "height": HEIGHT},
-                "observation": "fresh screenshot attached",
             }, observation
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             self.close()
@@ -512,7 +513,6 @@ class GuiRuntime:
                 observation = self._capture(None)
                 return {
                     "action": kind, "state": "alive", "delay": data["delay"],
-                    "observation": "fresh screenshot attached",
                 }, observation
 
             helper: dict[str, Any]
@@ -545,7 +545,6 @@ class GuiRuntime:
             observation = self._capture(gesture)
             result: dict[str, Any] = {
                 "action": kind, "state": "alive", "delay": data["delay"],
-                "observation": "fresh screenshot attached",
             }
             for name in ("x", "y", "x1", "y1", "x2", "y2"):
                 if name in data:

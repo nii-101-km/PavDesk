@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
+from jsonschema import ValidationError
+
 from pavdesk_config import CATALOG, ConfigError, Configurator, build_agent, defaults, preview
 from pavdesk_conversations import Conversations
 from pavdesk_modules import load_modules
@@ -30,6 +32,22 @@ MANIFEST = Path(__file__).resolve().parents[1] / "examples/developer.modules.jso
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_initial_cells_require_edit_permission(self):
+        create = dict(action="ods_create", output_path="stock.ods",
+                      edits=[dict(sheet="Sheet1", cell="A1", value=7)])
+        with TemporaryDirectory() as root, patch.object(Workspace, "call") as call:
+            agent = build_agent(profile("office", allow=["ods_create"]), backend=scripted(create), workdir=root)
+            self.addCleanup(agent.close)
+            with self.assertRaises(ValidationError):
+                agent.chat("create")
+            model = scripted(create, DONE)
+            agent = build_agent(profile("office", allow=["ods_create", "ods_edit"]), backend=model, workdir=root,
+                                tool_filter=lambda name: name != "ods_edit")
+            self.addCleanup(agent.close)
+            agent.chat("create")
+            self.assertIn("require ods_edit permission", str(model.worker_completion.call_args.args))
+            call.assert_not_called()
+
     def test_preview_offline_and_catalog_matches(self):
         names = [name for name, spec in CATALOG.items() if spec["workspace"]]
         with patch("subprocess.Popen", side_effect=AssertionError):
@@ -162,6 +180,14 @@ class LiveWorkspaceTests(unittest.TestCase):
             edits=[dict(sheet="Sheet1", cell="A1", value=7), dict(sheet="Sheet1", cell="B1", formula="=A1*2")])
         cells = run("ods_read", path="saved.ods", sheet="Sheet1", range="A1:B1")["cells"]
         self.assertEqual([cell["value"] for cell in cells], [7,14])
+        edits = [dict(sheet="Stock", cell="A1", value=17), dict(sheet="Stock", cell="A2", value=25),
+                 dict(sheet="Stock", cell="A3", formula="=A1+A2")]
+        run("ods_create", output_path="stock.ods", sheet="Stock", edits=edits)
+        refused = self.workspace.call("ods_create", dict(output_path="stock.ods"), writable=True)
+        self.assertIn("error", refused)
+        cells = run("ods_read", path="stock.ods", sheet="Stock", range="A1:A3")["cells"]
+        self.assertEqual([cell["value"] for cell in cells], [17, 25, 42])
+        self.assertEqual(cells[-1]["formula"], "=A1+A2")
 
     def test_image_preview_reaches_only_next_call(self):
         import base64

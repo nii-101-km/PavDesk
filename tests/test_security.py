@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from pavdesk_config import Configurator, defaults
 from pavdesk_conversations import Conversations
-from pavdesk_conversations.security import GROUPS, META_GROUPS
+from pavdesk_conversations.security import GROUPS, META_GROUPS, NETWORK_TOOLS, Security
 from pavdesk_adapters import ChatProvider
 from pavlusha_core.types import ProviderTurn
 
@@ -32,6 +32,18 @@ def schema_tools(mock):
 
 
 class SecurityTests(unittest.TestCase):
+    def test_meta_network_filter_without_workspace(self):
+        security = Security(None)
+        original = security.settings
+        security.save(dict(original, network=True), original)
+        for tool in NETWORK_TOOLS:
+            with self.subTest(tool=tool):
+                self.assertFalse(security.meta(tool))
+        current = security.settings
+        security.save(dict(current, meta_network=True), current)
+        self.assertTrue(security.meta("web_get"))
+        self.assertFalse(security.meta("shell"))
+
     def test_existing_new_and_restored_profiles(self):
         profile = dict(defaults(), loop="task", modules={"finish": {}, "memory": {}},
                        allow=["memory_list", "finish"])
@@ -116,7 +128,6 @@ class SecurityTests(unittest.TestCase):
             self.assertNotIn("web_get", schema_tools(meta.worker_completion))
 
     def test_legacy_policy_and_device_validation(self):
-        from pavdesk_conversations.security import Security
         from pavdesk_modules.sandbox import Workspace
         from pavdesk_meta import settings
         with TemporaryDirectory() as root, TemporaryDirectory() as store:

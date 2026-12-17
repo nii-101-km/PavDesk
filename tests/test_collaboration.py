@@ -50,6 +50,42 @@ class CollaborationTests(unittest.TestCase):
         self.addCleanup(agent.close)
         return agent, mailbox
 
+    def test_ninfer_integer_bounds(self):
+        agent, mailbox = self.agent("A", ASK)
+        agent.chat("start")
+        for tool in mailbox._contribution().tools:
+            for field in tool.arguments["properties"].values():
+                if field["type"] == "integer":
+                    with self.subTest(tool=tool.name):
+                        self.assertLessEqual(field["maximum"], 2**53 - 1)
+
+    def test_cursor_pages_and_wait_do_not_skip_replies(self):
+        a, one = self.agent("A", ASK)
+        b, two = self.agent("B", ASK)
+        a.chat("start")
+        b.chat("join")
+        one._send("message", "first")
+        two._send("message", "reply")
+        for i in range(30):
+            one._send("message", str(i))
+        latest = one._read()
+        self.assertTrue(latest["has_earlier"])
+        self.assertEqual(latest["messages"][0]["id"], 3)
+        page = one._wait(1, 1, None)
+        self.assertNotIn("timed_out", page)
+        self.assertEqual(page["messages"][0]["text"], "reply")
+        self.assertTrue(page["has_more"])
+        tail = one._read(page["next_after"])
+        self.assertFalse(tail["has_more"])
+        self.assertEqual([m["id"] for m in page["messages"] + tail["messages"]], list(range(2, 33)))
+        self.assertEqual(one._read(0)["messages"][0]["id"], 1)
+        # A page of our own messages must not hide an incoming reply on the next page.
+        two._send("message", "last")
+        page = one._wait(2, 1, None)
+        self.assertNotIn("timed_out", page)
+        self.assertTrue(page["has_more"])
+        self.assertEqual(one._wait(page["next_after"], 1, None)["messages"][0]["text"], "last")
+
     def test_plan_and_finish(self):
         propose = answer("partner_plan_propose", plan="A writes, B tests", base_revision=0, replace_proposal=0)
         accept = answer("partner_plan_accept", proposal_id=1)

@@ -9,8 +9,9 @@ from pavdesk_modules.isolated import SandboxError
 from pavdesk_storage import resolve_storage
 from pavlusha_core import Agent, ChatContext, FullContext
 from pavlusha_core.model_backend import ProviderContextOverflow, WorkerStreamInterrupted
-from pavlusha_core.types import PostCommitError
+from pavlusha_core.types import OutputLimitReached, PostCommitError, ToolDenied
 
+DENIED_MESSAGE = "Tool not permitted. Check the conversation permissions."
 POLICIES = {"chat": ChatContext, "full": FullContext, "none": None}
 
 
@@ -39,12 +40,20 @@ class Conversation:
         self.image_version = 0
         self.turns = []
         for record in state["history"]:
+            if "response" not in record:
+                # Original v1 turns have just a cursor and a sequence of messages.
+                epoch = self.epoch if record["turn_id"] > state["context_start"] else max(0, self.epoch - 1)
+                self._legacy_turns(record["messages"], epoch)
+                continue
             response = record["response"]
             if record["user"] is not None or not self.turns:
                 self.turns.append(dict(epoch=record["context_epoch"], user=record["user"], reasoning=""))
             turn = self.turns[-1]
             # A TaskLoop ends with a local Reply after the final tool round.
             # It has no provider response and keeps the last generation's usage.
+            if response is None and record.get("result") is not None:
+                turn.update(answer="", status="error", error=DENIED_MESSAGE)
+                continue
             if response is None:
                 turn.update(answer=record["reply"] or "", status="waiting" if turn.get("status") == "waiting" else "complete")
                 continue
@@ -57,10 +66,21 @@ class Conversation:
             complete = result.get("finished") if task else True
             status = "waiting" if result.get("paused") else "complete" if complete else "incomplete"
             turn.update(answer=answer or "", status=status,
-                        reasoning=turn["reasoning"] + response["reasoning_content"],
+                        reasoning=turn["reasoning"] + response.get("reasoning_content", ""),
                         prompt_tokens=response.get("prompt_tokens"), completion_tokens=response.get("completion_tokens"),
                         reasoning_tokens=response.get("reasoning_tokens"))
         self.messages = []
+
+    def _legacy_turns(self, messages, epoch):
+        for message in messages:
+            user = message["role"] == "user"
+            if user or not self.turns or self.turns[-1]["epoch"] != epoch or self.turns[-1]["status"] != "incomplete":
+                self.turns.append(dict(epoch=epoch, user="", answer="", reasoning="", status="incomplete"))
+            turn = self.turns[-1]
+            if user:
+                turn["user"] = message["content"]
+            else:
+                turn.update(answer=message["content"], status="complete")
 
     def _track_project(self, action, result):
         if (action in ("project_init", "project_update", "project_review_complete")
@@ -152,6 +172,10 @@ class Conversation:
                                 if url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
                                     self.last_image = url
                                     self.image_version += 1
+            elif kind == "continuation":
+                turn["continued"] = True
+                if turn["reasoning"]:
+                    turn["reasoning"] += "\n"
             elif kind == "reasoning" or (kind == "content" and not self.task):
                 turn["reasoning" if kind == "reasoning" else "answer"] += data["text"]
             elif kind == "action_completed":
@@ -179,6 +203,10 @@ class Conversation:
         except PostCommitError as exc:
             result = dict(status="complete", answer=exc.turn.reply,
                           error="Reply recorded, but a module failed. Check module settings.")
+        except ToolDenied:
+            result = dict(status="error", error=DENIED_MESSAGE)
+        except OutputLimitReached:
+            result = dict(status="incomplete", error="Output token limit reached. Try a shorter request or raise Max output tokens.")
         except ProviderContextOverflow:
             result = dict(status="incomplete", error="Model context full. Shorten the request and retry.")
             if self.activity:

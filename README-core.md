@@ -89,7 +89,7 @@ Rules belong to the current workspace and storage directory. A different or recr
 A selected directory includes its descendants. Select narrower subfolders to exclude private siblings. Up to 64 disjoint directories are supported. Symbolic links in the selected paths, absolute paths and dot segments are rejected. The launcher opens each component without following links and passes directory descriptors to Bubblewrap (`--bind-fd` and `--ro-bind-fd`). Missing directories or unsupported mounts fail closed. Keep sensitive data, linked copies and host service sockets outside exposed trees. The sandbox also provides system runtimes, read-only system files, a private temporary directory and the resources required by the selected tool.
 
 - **Run programs** controls command tools such as Shell, GPU Shell, Device Shell, process launch and Python execution. A shell can access everything mounted in its sandbox even when individual file tools are off.
-- **Network** shares the host network with authorized Shell, GPU Shell and Device Shell calls. Processes, GUI and the Python execution sandbox retain their private networks. The switch also gates Expert, browser JavaScript and networked Android actions. Android requires full workspace access and its own launch permissions.
+- **Network** shares the host network with authorized Shell, GPU Shell and Device Shell calls. Processes, GUI and the Python execution sandbox retain their private networks. The switch also gates Dexter, Expert, browser JavaScript and networked Android actions. Android requires full workspace access and its own launch permissions.
 - **GPU Shell** requires a GPU chosen with `--gpu-uuid`, **Run programs** and the `shell_gpu` tool.
 - **Devices** lists paths supplied at startup, for example `--device /dev/video0`. Repeat the flag for additional devices. Supported paths are `/dev/videoN`, `/dev/ttyUSBN`, `/dev/ttyACMN` and `/dev/kvm`. Select a device, enable **Run programs** and grant `device_shell`. Each command gets one selected device. Access follows the device path, which can refer to different hardware after reconnecting.
 
@@ -179,6 +179,10 @@ Open **Memory maintenance** in the sidebar. **Run now** queues the selected conv
 - A hard limit takes priority. The conversation stays blocked until all its committed steps have been processed. The worker then resets the context and activates the latest cores. Ordinary chats keep earlier messages visible. System chat messages move to **Chat archive**. Review any interrupted task and send a new message to continue. Tools are never automatically replayed. A normal background pass leaves the active context unchanged.
 - Foreground requests signal cancellation and wait for the background call to yield. Cancellation is cooperative. A blocked model connection may delay the handoff. Late responses are discarded. Pause, shutdown and deletion also invalidate in-flight results.
 - Each pass uses the MetaPavlusha backend with a separate bounded prompt containing the latest individual core and a configurable history slice. The default is up to eight committed steps or 6,000 serialized characters, whichever comes first. A step may be a tool call, result or reply. Long steps continue at a saved character offset. The background request has a single action, `maintenance_complete`. It can propose a replacement individual core, a short report and an optional new note for that same scope. It cannot issue shell commands, delete notes or publish global knowledge. Use the system conversation for those memory changes that require manual review.
+- MetaPavlusha is prompted to distinguish facts, hypotheses, user decisions and lasting preferences in both manual and automatic memory work. A code review can support a hypothesis. Agreement between reviewers does not establish that a bug occurred. Record which checks ran, what they showed and what contradicts the claim. A failed reproduction only describes the scenario tested.
+- New sleep notes store the kind in the title and the basis, reported checks and contrary evidence in the body. A hypothesis without a check status is marked as having no reported checks. The host checks the note structure. The model interprets the evidence and writes the compact core, so its conclusions can still be wrong. No automatic verification or global publication runs.
+- When a batch ends on a complete step, the worker can compare the evidence with up to three recent active top-level hypotheses without children in the same scope (4,800 characters total, up to 4,000 per body). A new fact with reported checks can refute one of them. The worker archives the old note and appends a link to the new fact, preserving the original content, sources and earlier versions. Active search then returns the correction. Use archive search to inspect the old claim. A model can misjudge the evidence, so review the linked checks before relying on the correction. A concurrent change to the selected hypothesis rolls back the batch.
+- If the proposed core exceeds the UTF-8 byte limit, the worker makes one more attempt with the same input and a stricter character limit (512 characters for 2,048 bytes). It checks the result again before saving. A failed retry leaves the checkpoint and previous core intact.
 - SQLite commits the individual core, optional note, log and processing position atomically. The next launch reconstructs pending work from the saved history and checkpoints. With `--memory`, shutdown discards these data. Maintenance reports live outside the input history so they cannot trigger a new cycle. A failed batch pauses that conversation's queue. Check the model and storage and use **Retry**. Other conversations can continue.
 
 ## Conversations
@@ -251,6 +255,8 @@ Switch modes between requests. The session ID, history, epoch, loop and permissi
 
 For example, run `./run-core.sh qwen4 --context full`. Longer prompts can consume more of the context window. The server decides whether to reuse cached tokens. Resetting the context does not physically erase the server cache.
 
+When NInfer reports an output token limit, PavDesk automatically requests one continuation. The same model receives its partial answer and native `reasoning_content` within the current turn, even in Chat mode. Full mode also carries completed reasoning into later turns. Text resumes from the visible fragment. A structured task requests a fresh, complete action and discards the incomplete action. Completed tools are never replayed by this mechanism. Stop cancels the continuation. A second cutoff leaves the turn incomplete. Each request uses the configured output limit, and the inspector shows usage for the last request. Context capacity and task step limits still apply.
+
 The default `MemoryHistory` implements `History`. Pass a class with `Agent(model, history=MyHistory)` for a different implementation. The runtime delivers a detached `CompletedTurn` to `record` after a successful reply or tool operation. Records include the original provider response with usage fields, action and result if present, and any local reply. A local reply can have no model response. Failed generations do not enter history.
 
 Custom context policies implement only `build(instructions, user, read, request_start)`. Use `read(0)` for all turns in the active epoch or `read(request_start)` for intermediate tool rounds in this call. The reader returns detached copies. History classes implement record, snapshot and restore. Resetting context creates a fresh policy instance and leaves the history instance intact.
@@ -311,10 +317,11 @@ Profiles cannot choose a host path. Templates are reusable in the workspace sele
 | Reasoning Code | `write_code_from_reasoning` creates or overwrites a file using a complete fenced code block. References expire on reset or restart. Requires a model that returns reasoning. |
 | Loop Detection | Warns the model when an identical cycle of one to three action/result pairs occurs three times. No reasoning interruption or history deletion. |
 | Android 9 | Run one headless Android TV emulator, inspect the screen and UI hierarchy, send input and use selected ADB commands. Requires separate launch permissions for host networking and KVM. |
+| Dexter | `gui_act` sends one short mouse instruction and private GUI frames to a local Dexter-1 server. |
 | GUI | Run a workspace command on a private 800×600 display, inspect screenshots and send mouse and keyboard input. Requires a vision-capable model. |
 | Images | `view_image` sends a scaled JPEG preview of a local PNG, JPEG or WebP to the next model call. Requires Pillow in system Python and a vision-capable model. The saved tool result contains metadata only. |
 | Draw.io | `drawio_save` validates uncompressed XML and creates an editable diagram. Desktop export is not included. |
-| Office | `odt_create`, `ods_create`, `ods_inspect`, `ods_read` and `ods_edit` use headless LibreOffice with system Python UNO. Editing requires a matching source revision and a new destination. Reads cover up to 256 cells. |
+| Office | `odt_create`, `ods_create`, `ods_inspect`, `ods_read` and `ods_edit` use headless LibreOffice with system Python UNO. With both `ods_create` and `ods_edit` granted, pass initial values and formulas in `edits` when creating a workbook. Editing an existing file requires a matching source revision and a new destination. Reads cover up to 256 cells. |
 | Expert | `ask_expert` sends the supplied question and context to a separate consultant. Web profiles use a loopback Chat Completions endpoint without a key. The trusted CLI factory `pavdesk_modules.expert:create_extension` requires explicit `allow_network` to send requests. |
 
 File content, map entries, command output and previews can reach the configured model. **Allow shell**, **Allow process_start**, **Allow execute_program**, **Allow gui_start** and **Allow shell_gpu** each grant arbitrary commands in the sandbox, including deletion and replacement of workspace files, regardless of individual Files permissions. Grants apply to every invocation. There is no interactive approval dialog. Do not mount folders containing secrets or untrusted links to important data. The sandbox exposes system directories read-only, including `/etc`. It does not impose disk, CPU or memory quotas.
@@ -330,6 +337,8 @@ Example CLI run with the [developer manifest](examples/developer.modules.json) a
 ```
 
 Run `PAVDESK_TEST_BWRAP=1 PAVDESK_TEST_OFFICE=1 ./run-core.sh test` to include integration checks with transient workspaces, loopback HTTP, Pillow, Bubblewrap and LibreOffice. The model responses are scripted.
+
+Set `PAVDESK_TEST_WEBKIT=1` to exercise chat creation, switching, drafts, reset and deletion in a temporary WebKit browser. This test needs `xvfb-run`, Xauth and system Python with GTK 3 and WebKit2 4.1 via PyGObject.
 
 ### Programmatic
 
@@ -358,7 +367,7 @@ The runtime records one outer operation with the code, output, call count and ca
 
 ### Processes, GPU access and delegation
 
-Run a foreground command with `process_start` and check its returned ID with `process_status` and `process_logs`. Each command has a separate network namespace. The ID confirms launch only. A conversation may start 64 processes per server session, with four running at once. The default lifetime is one hour and the maximum is one day. Stop a service with `process_stop`. Switching conversations, stopping generation and resetting context leave services running. Deleting the conversation or closing the server stops them. Python callers should call `agent.close()` when done.
+Run a foreground command with `process_start` and check its returned ID with `process_status` and `process_logs`. Each command has a separate network namespace. The ID confirms launch only. A conversation may start 64 processes per server session, with four running at once. The default lifetime is one hour and the maximum is one day. Stop a service with `process_stop`. Switching conversations, stopping generation and resetting context leave services running. Deleting the conversation or closing the server stops them. Python callers should call `agent.close()` when done. Repeated calls are safe. If assembly fails, already yielded modules are closed in reverse order. A factory must clean up resources it allocated before raising.
 
 For GPU Shell, select a full UUID from `nvidia-smi -L` and launch with `--workdir DIR --gpu-uuid GPU-...`. Enable **GPU Shell** and **Allow shell_gpu**. The launcher checks the device and the sandbox binds its compute node plus NVIDIA control and UVM nodes. CUDA sees the selected device at ordinal zero. The server does not reserve GPU memory or unload the model. Select a card with sufficient free memory. A saved GPU conversation requires the same workspace and UUID. Set `PAVDESK_TEST_GPU` to that full UUID to run the CUDA integration test.
 
@@ -396,7 +405,7 @@ Select **Task**, **Finish** (or **Project State**), the required finish permissi
 
 **Send to both** starts the same request in each idle conversation. Enter sends only to the selected conversation. The sidebar links to the partner and shows the shared plan, pending proposal, six recent messages and finish votes. Stop affects only the selected worker. A partner message reaches an idle agent on its next request. It does not start a new generation.
 
-- `partner_send`, `partner_read` and `partner_wait` exchange messages. Waiting is cancellable and lasts at most 30 seconds. The prompt includes up to twelve recent messages, participant status, plan and votes even without permission to request more messages.
+- `partner_send`, `partner_read` and `partner_wait` exchange messages. Omit `after` in `partner_read` for the latest 30 messages. An explicit `after=0` now starts at the beginning. Both read and wait return the next 30 messages after a cursor. While `has_more` is true, continue with `after=next_after`. Waiting is cancellable and lasts at most 30 seconds. The prompt includes up to twelve recent messages, participant status, plan and votes even without permission to request more messages.
 - `partner_nudge` can interrupt streamed reasoning. The agent discards the partial generation and retries with the updated mailbox. Each attempt counts toward the loop limit.
 - `partner_plan_read`, `partner_plan_propose` and `partner_plan_accept` manage one versioned plan. Only the other participant may accept the current proposal. Individual Project State plans remain separate.
 - `partner_close_discussion` proposes closure. A successful local `finish` casts a vote. Until both vote, a new message, nudge or plan change clears the votes. Check the latest votes and retry `finish` after reviewing changes. Both votes close the mailbox permanently. Start another pair for a new shared task.
@@ -451,7 +460,7 @@ Select **Task**, **Finish**, **Allow finish** and **GUI**. Grant only the action
 
 - `gui_start` runs an arbitrary shell command with write access to the workspace. Each session has a private Xvfb display and isolated loopback network. It has no access to the desktop, GPU or host network.
 - `view_gui` captures the display. Grant `click`, `double_click`, `right_click`, `drag`, `type_text`, `press_key` and `hold_key` separately for interaction. Coordinates start at the top left. Text input accepts up to 64 printable characters per call.
-- The next model request receives the screenshot once. The web sidebar retains the last image sent to the model in memory. Click it to enlarge. Resetting context clears the preview and leaves the application running. Use `gui_close` to stop it. Screenshots and running applications do not survive a server restart.
+- Each GUI action supplies its result screenshot once. With `view_gui` granted, an active display also refreshes automatically for model requests without an action screenshot, including new user messages. Only the latest GUI frame is attached. An empty black display with no application window produces a diagnostic instead. The web sidebar retains the last image sent to the model in memory. Click it to enlarge. Resetting context clears the preview and leaves the application running. Use `gui_close` to stop it. Screenshots and running applications do not survive a server restart.
 
 For local web apps, the bundled `pavlusha-browser` launcher uses Epiphany, gsettings, dbus-run-session and dbus-daemon. It creates a temporary profile. WebKit's nested sandbox is disabled inside the outer Bubblewrap sandbox. Use trusted local content only. Start the server and browser together in the same `gui_start` command so they share loopback.
 
@@ -461,6 +470,49 @@ exec pavlusha-browser http://127.0.0.1:8000/
 ```
 
 Run `PAVDESK_TEST_GUI=1 ./run-core.sh test` with xev and the browser dependencies for the display, input and local page tests.
+
+### Dexter · Mouse instructions on Linux
+
+[Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) can operate the pointer inside the active **GUI** session. Pavlusha chooses a short instruction, such as `Click the "Apply" button.` The [Linux client](pavdesk_modules/_dexter_client.py) sends JPEG frames and pointer state to a separate local model server. It maps predictions back onto the private Xvfb display. The agent receives a status and a fresh screenshot to check. A completion prediction alone does not establish that the application changed.
+
+The [server launcher](run-dexter.sh) uses a separate Python 3.13 environment for the [upstream server](https://github.com/Steelman-Labs/dexter/tree/959f53a545d23359ad28ee374ba9b7fcd1718692/server). The client targets binary protocol 106. Install once with Git and uv. The first launch downloads the model. The default installation and model cache live under `~/.local/share/pavdesk/dexter` and respect `XDG_DATA_HOME`. Keep that directory outside the GUI workspace.
+
+```bash
+./run-dexter.sh --install
+./run-dexter.sh cuda:0 8765
+```
+
+Choose an available CUDA device. To select a GPU by UUID, set `CUDA_VISIBLE_DEVICES` to its UUID and use `cuda:0`. The server binds to `127.0.0.1`. Stop it with Ctrl+C. For an offline restart after the initial download, use `HF_HUB_OFFLINE=1 ./run-dexter.sh`.
+
+In a second terminal, from PavDesk, use Xvfb with XTEST and a dedicated workspace. If using authentication, set the same private `DEXTER_SERVER_KEY` environment variable in both terminals. Keep the key out of chat and module settings.
+
+```bash
+uv pip install --python .venv/bin/python '.[dexter]'
+mkdir -p "$HOME/pavdesk-work"
+./run-web.sh --workdir "$HOME/pavdesk-work" --dexter-port 8765
+```
+
+1. In **Security → Pavlusha**, enable **Workspace tools**, **Run programs** and **Network**. Network also affects other authorized tools, including shells. The GUI application itself keeps its private network.
+2. In **Configure Pavlusha**, select **Task**, **Finish**, **GUI** and **Dexter**. Grant `finish`, `gui_start`, `view_gui`, `gui_act` and `gui_close`. Use a vision-capable planner. Leave unrelated tools disabled.
+3. Start an application with `gui_start`. Give `gui_act` one short English mouse instruction at a time. This grant authorizes movement, clicks, dragging and scrolling independently of the direct coordinate tools. Keyboard actions still need separate grants. Check the returned screen before repeating a gesture.
+
+Only the launch-selected loopback port can receive frames. Saved profiles are bound to that port and workspace. One action uses a fresh connection, with up to 64 prediction steps and a 20-second loop budget after warmup. Stop interrupts the helper. Partial actions can already have taken effect. Never expose sensitive windows or files to an untrusted server.
+
+For the CLI, load [dexter.modules.json](examples/dexter.modules.json) with GUI before Dexter. CLI grants come from the launch command.
+
+```bash
+./run-core.sh qwen4 --task --modules examples/dexter.modules.json \
+  --workdir "$HOME/pavdesk-work" --dexter-port 8765 \
+  --allow-tool gui_start --allow-tool view_gui --allow-tool gui_act --allow-tool gui_close --allow-tool finish
+```
+
+Run `PAVDESK_TEST_DEXTER=1 ./run-core.sh test` with the Dexter extra, Xvfb and xev to exercise a scripted loopback server and real mouse events without downloading model weights.
+
+To test both real models, start the Dexter server and a vision-capable NInfer server with `qwen4-35b-a3b` on port 8080. The optional [planner test](tests/test_dexter_planner.py) needs GTK 3 and PyGObject for the system Python. It opens a disposable simulation of backup settings. Qwen can inspect screenshots, call Dexter and finish. The test checks the application's click log, a randomly generated confirmation code and an external screen change between messages. It does not configure real backups.
+
+```bash
+PAVDESK_TEST_QWEN_DEXTER=8765 .venv/bin/python -B -m unittest discover -s tests -p test_dexter_planner.py -v
+```
 
 ### Android 9
 
@@ -597,13 +649,13 @@ agent = Agent(model, loop=TaskLoop(), tools=[count, finish],
 
 `AllowTools` checks names only. Use `allow_all` to permit every registered tool, or supply a synchronous callable to inspect individual arguments or ask for confirmation. The existing `allow=` keyword remains an alias for `policy=`. Supply only one.
 
-The runtime validates each action, passes a detached copy to the policy, and requires exactly `True` before recording a pending action or invoking the tool. A denial raises `AgentError`. A policy exception propagates without running the tool. The core session contains no policy. The conversation manager rebuilds permissions from the saved profile. They only govern calls through the dispatcher and provide no operating system isolation.
+The runtime validates each action, passes a detached copy to the policy, and requires exactly `True` before recording a pending action or invoking the tool. A denial raises `ToolDenied` (an `AgentError`). For an outer call, history records the tool name and refusal with `executed=false` so memory maintenance can see the failure. The rejected arguments and model response are omitted. A policy exception propagates without running the tool. The core session contains no policy. The conversation manager rebuilds permissions from the saved profile. They only govern calls through the dispatcher and provide no operating system isolation.
 
 ## Current limitations
 
 - The prototype runs synchronously. Call `reset_context()` between messages. The default limit is 32 decisions per message. Background scheduling and automatic context window management are unavailable. The web server runs synchronous calls on a worker thread.
 - The runtime accepts PavDesk sessions. Import tools from `pavlusha_core.tools`, providers from `pavdesk_adapters`, and `ModelBackend` from `pavlusha_core.model_backend`. External Pavlusha task directories and third-party extension objects are unsupported.
-- Tools can return JSON results, pause or finish a task. Model unloading, tool-result observations, and full Pavlusha module support are unavailable. If a tool raises an exception, `pending` blocks further execution. Check whether the operation took effect before starting another session.
+- Tools can return JSON results, pause or finish a task. Model unloading, tool-result observations, and full Pavlusha module support are unavailable. If a tool raises an exception or returns an invalid result, `pending` blocks further execution, including after restart. Check whether the operation took effect before starting another session.
 - Restoring history does not resume a loop midway through an operation. The agent sends the selected projection to the configured model server.
 
 ## Source attribution

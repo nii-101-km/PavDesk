@@ -9,7 +9,8 @@ from pathlib import Path
 from pavlusha_core.tools import Outcome, TEXT, declare
 from .assembly import Contribution
 
-INTEGER = {"type": "integer", "minimum": 0, "maximum": 2**63 - 1}
+# NInfer accepts integer schema bounds only within the JSON safe integer range.
+INTEGER = {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
 TOOLS = ("partner_send", "partner_nudge", "partner_read", "partner_wait", "partner_close_discussion",
          "partner_plan_read", "partner_plan_propose", "partner_plan_accept")
 
@@ -38,13 +39,17 @@ class Collaboration:
         self.nudge_cursor = 0
         self.last_nudge_check = 0.0
 
-    def _messages(self, after=0, limit=30):
+    def _messages(self, after=None, limit=30):
+        # The prompt needs the tail, but a cursor must return the next page.
+        order = 'DESC' if after is None else 'ASC'
         rows = self.connection.execute(
             'SELECT id, sender, recipient, kind, body, created FROM messages '
-            'WHERE (sender=? OR recipient=?) AND id>? ORDER BY id DESC LIMIT ?',
-            (self.participant, self.participant, after, limit)).fetchall()
+            f'WHERE (sender=? OR recipient=?) AND id>? ORDER BY id {order} LIMIT ?',
+            (self.participant, self.participant, after or 0, limit)).fetchall()
+        if after is None:
+            rows.reverse()
         return [dict(zip(('id', 'sender', 'recipient', 'kind', 'text', 'time'), row))
-                for row in reversed(rows)]
+                for row in rows]
 
     def _status(self):
         rows = self.connection.execute('SELECT name, status FROM participants').fetchall()
@@ -140,11 +145,16 @@ class Collaboration:
         return self.participant in votes and self.partner in votes
 
     @synchronized
-    def _read(self, after=0):
-        if type(after) is not int or after < 0:
+    def _read(self, after=None):
+        if after is not None and (type(after) is not int or after < 0):
             return {'error': 'after must be a non-negative message id'}
         votes = self._votes()
-        return {'messages': self._messages(after=after), 'participants': self._status(),
+        page = self._messages(after=after, limit=31)
+        latest = after is None
+        messages = page[-30:] if latest else page[:30]
+        return {'messages': messages, 'participants': self._status(),
+                'has_earlier': latest and len(page) > 30, 'has_more': not latest and len(page) > 30,
+                'next_after': messages[-1]['id'] if messages else (after or 0),
                 'finish_votes': votes, 'your_vote': self.participant in votes,
                 'finish_agreed': self.participant in votes and self.partner in votes}
 
@@ -156,7 +166,7 @@ class Collaboration:
             if cancelled and cancelled():
                 return {"cancelled": True}
             data = self._read(after)
-            if self.partner in data["finish_votes"]:
+            if data["has_more"] or self.partner in data["finish_votes"]:
                 return data
             # A sent message is not an incoming reply.
             if any(item['sender'] == self.partner for item in data['messages']):
@@ -173,9 +183,9 @@ class Collaboration:
              {'message': TEXT}, ('message',), lambda a: self._send('message', a['message'])),
             ('partner_nudge', 'Interrupt your partner’s current reasoning to deliver an urgent message; use sparingly.',
              {'message': TEXT}, ('message',), lambda a: self._send('nudge', a['message'])),
-            ('partner_read', 'Read recent shared messages after a message ID; use 0 for latest messages.',
-             {'after': INTEGER}, (), lambda a: self._read(a.get('after', 0))),
-            ('partner_wait', 'Wait up to 30 seconds for a partner message or finish vote.',
+            ('partner_read', 'Omit after for latest messages. Use after=0 from the beginning, then next_after while has_more.',
+             {'after': INTEGER}, (), lambda a: self._read(a.get('after'))),
+            ('partner_wait', 'Wait for a partner message or finish vote. If has_more, continue with next_after.',
              {'after': INTEGER, 'seconds': dict(INTEGER, minimum=1, maximum=30)}, ('after', 'seconds'),
              self._wait),
             ('partner_close_discussion', 'Tell your partner you propose to finish this discussion; either may reopen it.',

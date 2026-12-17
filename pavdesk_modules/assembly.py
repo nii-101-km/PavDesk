@@ -1,4 +1,5 @@
 """Per-agent module contributions, adapted from Pavlusha's EventHost."""
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
@@ -72,6 +73,14 @@ def _freeze(value):
     return replace(value, tools=tools, prefix=deepcopy(value.prefix), observations=deepcopy(value.observations))
 
 
+def _close_modules(modules):
+    with ExitStack() as stack:
+        for module in modules:
+            close = getattr(module, "close", None)
+            if callable(close):
+                stack.callback(close)
+
+
 class Assembly:
     """One instance per agent. A contribution replaces the module's previous one."""
     def __init__(self, modules, *, budget=None, tool_filter=None):
@@ -81,10 +90,20 @@ class Assembly:
         self._parts = {}
         self._session = None
         self._failed = False
-        for module in modules:
-            self.add(module)
+        self._closed = False
+        # A factory may yield a resource-owning module before registration fails.
+        created = {}
+        try:
+            for module in modules:
+                created[id(module)] = module
+                self.add(module)
+        except BaseException:
+            _close_modules(created.values())
+            raise
 
     def add(self, module):
+        if self._closed:
+            raise AgentError("Assembly is closed")
         if self._session is not None:
             raise AgentError("Cannot add a module after session start")
         name = getattr(module, "name", None)
@@ -99,12 +118,9 @@ class Assembly:
         return tuple(self._modules)
 
     def close(self):
-        from contextlib import ExitStack
-        with ExitStack() as stack:
-            for module in self._modules.values():
-                close = getattr(module, "close", None)
-                if close:
-                    stack.callback(close)
+        if not self._closed:
+            self._closed = True
+            _close_modules(self._modules.values())
 
     def restore(self, history):
         if self.budget:
@@ -116,6 +132,8 @@ class Assembly:
                 restore(deepcopy(history))
 
     def _emit(self, kind, state, **data):
+        if self._closed:
+            raise AgentError("Assembly is closed")
         if self._failed:
             raise AgentError("Module failure. Recreate the assembly before continuing.")
         if self._session is None:
@@ -176,7 +194,8 @@ class Assembly:
     def prepare(self, state, structured, tools):
         if self.budget:
             self.budget.check(state["context_epoch"])
-        self._emit("prepare_turn", state, structured=structured, next_turn_id=state["turn_id"] + 1)
+        self._emit("prepare_turn", state, structured=structured, next_turn_id=state["turn_id"] + 1,
+                   new_request=state.get("request_start") == state["turn_id"])
         owners = [name for name, part in self._parts.items() if part.exclusive]
         if len(owners) > 1:
             raise AgentError("Conflicting exclusive modules: " + ", ".join(owners))

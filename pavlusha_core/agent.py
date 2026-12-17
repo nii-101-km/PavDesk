@@ -7,7 +7,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
-from .types import AgentError, PostCommitError
+from .types import AgentError, OutputLimitReached, PostCommitError, ToolDenied
 from .model_backend import ModelBackend, WorkerStreamInterrupted
 from .tools import (
     InvocationContext, Outcome, TurnView, freeze_tools, validate_controls,
@@ -18,6 +18,13 @@ from .permissions import PermissionPolicy, resolve_policy
 from .storage import SessionStorage
 
 from .loops import ChatLoop, Generate, Generated, Invoke, Message, Reply, Result
+
+
+def _validate_result(value):
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise AgentError("Tool result must be valid JSON") from exc
 
 
 class TurnAssembly(Protocol):
@@ -131,6 +138,8 @@ class Agent:
         if not self._lock.acquire(blocking=False):
             raise AgentError("Agent is busy")
         try:
+            if self._closed:
+                return
             self._closed = True
             close = getattr(self._assembly, "close", None)
             if close:
@@ -180,7 +189,8 @@ class Agent:
             raise AgentError("Generation requires a model backend")
         view = TurnView(self._tools)
         if self._assembly is not None:
-            view = self._assembly.prepare(deepcopy(self._state), decision.structured, self._tools)
+            state = dict(deepcopy(self._state), request_start=request_start)
+            view = self._assembly.prepare(state, decision.structured, self._tools)
             if any(t.execution.release_model for t in view.tools):
                 raise AgentError("Model release is unsupported")
         options = {}
@@ -193,8 +203,6 @@ class Agent:
             return self._history.snapshot(max(self._state["context_start"], after))
 
         messages = view.augment(self._context.build(tuple(instructions), incoming, read, request_start))
-        if observe:
-            observe("request", {"messages": deepcopy(messages)})
         refresh = getattr(self._assembly, "refresh_requested", None)
         interrupted = False
         if observe or cancelled or refresh:
@@ -208,21 +216,46 @@ class Agent:
                 if observe:
                     observe(channel, {"text": text})
             options.update(on_delta=on_delta, should_cancel=cancelled)
-        if cancelled and cancelled():
-            raise WorkerStreamInterrupted(None)
-        try:
-            response = self.model.worker_completion(deepcopy(messages), **options)
-        except WorkerStreamInterrupted:
-            if not interrupted or (cancelled and cancelled()):
-                raise
-            return None
-        if interrupted and not (cancelled and cancelled()):
-            return None
-        # Discard a late reply even if the backend ignored cancellation.
-        if cancelled and cancelled():
-            raise WorkerStreamInterrupted(response)
-        if response.finish_reason == "length" or response.tool_calls or not response.content.strip():
+        partial = None
+        while True:
+            if observe:
+                observe("request", {"messages": deepcopy(messages)})
+            if cancelled and cancelled():
+                raise WorkerStreamInterrupted(None)
+            try:
+                response = self.model.worker_completion(deepcopy(messages), **options)
+            except WorkerStreamInterrupted:
+                if not interrupted or (cancelled and cancelled()):
+                    raise
+                return None
+            if cancelled and cancelled():
+                raise WorkerStreamInterrupted(response)
+            if interrupted:
+                return None
+            if response.finish_reason != "length":
+                break
+            if (partial is not None or response.tool_calls or
+                    getattr(self.model, "supports_reasoning_continuation", False) is not True):
+                raise OutputLimitReached("Model reached the token limit. Incomplete response discarded.")
+            # One continuation within this generation. Never commit or execute a fragment.
+            partial = response
+            draft = dict(role="assistant", content=partial.content)
+            if partial.reasoning_content:
+                draft["reasoning_content"] = partial.reasoning_content
+            instruction = ("Return one complete JSON action from scratch. No action was executed."
+                           if decision.structured else
+                           "Continue the answer exactly where it stopped. Do not repeat previous text.")
+            messages = [*messages, draft, dict(role="user", content="Output limit reached. Use your previous "
+                                               "reasoning and finish concisely. " + instruction)]
+            if observe:
+                observe("continuation", {})
+        if response.tool_calls or not response.content.strip():
             raise AgentError("Incomplete or unsupported model response")
+        if partial is not None:
+            response = replace(response,
+                               content=response.content if decision.structured else partial.content + response.content,
+                               reasoning_content="\n".join(filter(None, (partial.reasoning_content,
+                                                                         response.reasoning_content))))
         if self._assembly is not None:
             self._assembly.accepted()
         if observe:
@@ -237,11 +270,17 @@ class Agent:
         Draft202012Validator(view.schema_for(tool)).validate(action)
         json.dumps(action, allow_nan=False)
         if self._policy(deepcopy(action)) is not True:
-            raise AgentError("Tool not permitted: " + tool.name)
+            raise ToolDenied("Tool not permitted: " + tool.name)
         return tool
 
-    def _invoke(self, view, action, response, cancelled):
-        tool = self._authorize(view, action)
+    def _invoke(self, view, action, response, cancelled, incoming):
+        try:
+            tool = self._authorize(view, action)
+        except ToolDenied:
+            # Only outer denials own a turn. Never persist rejected arguments.
+            denial = dict(tool=action["action"], error="Tool not permitted", executed=False)
+            self._commit(incoming, None, result=Result(denial, False, ""))
+            raise
         state = self._state
         ctx = InvocationContext(state["session_id"], state["turn_id"] + 1,
                                 state["context_epoch"], asdict(response), should_cancel=(lambda: cancelled()) if cancelled else None)
@@ -262,7 +301,7 @@ class Agent:
             if (not isinstance(result, Outcome) or type(result.result) is not dict
                     or result.controls or result.observations):
                 raise AgentError("Expected a JSON-only nested result")
-            json.dumps(result.result, allow_nan=False)
+            _validate_result(result.result)
             return deepcopy(result.result)
 
         try:
@@ -271,6 +310,8 @@ class Agent:
             active = False
         if not isinstance(outcome, Outcome) or type(outcome.result) is not dict or outcome.observations:
             raise AgentError("Expected a JSON-only Outcome")
+        # Reject malformed output before a finish guard can record a vote.
+        _validate_result(outcome.result)
         validate_controls(outcome.controls)
         if any(c.kind != "pause" and not (c.kind == "stop" and c.finished) for c in outcome.controls):
             raise AgentError("Only task completion and pause are supported")
@@ -279,6 +320,7 @@ class Agent:
             guard = getattr(self._assembly, "authorize_finish", None)
             denial = guard() if guard else None
             if denial is not None:
+                _validate_result(denial)
                 return Result(denial, False, "")
         return Result(outcome.result, bool(control and control.finished),
                       control.reason if control else "", paused=bool(control and control.kind == "pause"))
@@ -310,7 +352,7 @@ class Agent:
         event = Message(text)
         incoming = text
         response = view = None
-        for _ in range(self.max_steps):
+        for step in range(self.max_steps):
             if cancelled and cancelled():
                 raise WorkerStreamInterrupted(response)
             decision = self._loop.step(deepcopy(event))
@@ -324,13 +366,14 @@ class Agent:
                 if generation is None:
                     # An extension requested an updated prompt. Keep the same input
                     # and count this attempt against the normal loop limit.
+                    if step + 1 == self.max_steps:
+                        raise AgentError("Loop step limit reached during prompt refresh")
                     continue
                 response, view = generation
                 event = Generated(response.content)
             elif isinstance(decision, Invoke) and response is not None:
                 action = deepcopy(decision.action)
-                event = self._invoke(view, action, response, cancelled)
-                json.dumps(event.value, allow_nan=False)
+                event = self._invoke(view, action, response, cancelled, incoming)
                 self._commit(incoming, response, action=action, result=event)
                 if observe:
                     observe("action_completed", {"action": action["action"], "call": deepcopy(action),

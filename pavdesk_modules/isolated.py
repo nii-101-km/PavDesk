@@ -11,7 +11,6 @@ from pavlusha_core.types import AgentError
 from .sandbox import bubblewrap
 
 _channel = ContextVar("sandbox_channel")
-_DECISIONS = {cls.__name__: cls for cls in (Generate, Invoke, Reply)}
 
 
 class SandboxError(AgentError):
@@ -35,7 +34,7 @@ def _exchange(**request):
         if not line.endswith(b"\n"):
             raise SandboxError("Sandbox stopped or response exceeded the size limit.")
         return json.loads(line)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise SandboxError("Sandbox communication failed.") from exc
 
 
@@ -57,8 +56,16 @@ class _Loop:
         self.sleep = sleep
 
     def step(self, event):
-        name, data = _exchange(operation="step", sleep=self.sleep, event=type(event).__name__, data=asdict(event))
-        return _DECISIONS[name](**data)
+        decision = _exchange(operation="step", sleep=self.sleep, event=type(event).__name__, data=asdict(event))
+        # Validate the worker envelope here. The agent still checks tool schemas and permissions.
+        match decision:
+            case ["Generate", {"structured": True, "instruction": str(instruction), **extra}] if not extra:
+                return Generate(structured=True, instruction=instruction)
+            case ["Invoke", {"action": {"action": str(name)} as action, **extra}] if name and not extra:
+                return Invoke(action)
+            case ["Reply", {"text": str(text), **extra}] if not extra:
+                return Reply(text)
+        raise SandboxError("Invalid sandbox decision.")
 
 
 class IsolatedAgent(Agent):

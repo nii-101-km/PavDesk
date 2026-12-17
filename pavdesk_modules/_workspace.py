@@ -141,7 +141,7 @@ def office(op, args):
             if min(width, height) < 1 or width * height > 256:
                 raise ValueError("Use a range of up to 256 cells.")
             request["range"] = args["range"]
-        if op == "ods_edit":
+        if op == "ods_edit" or (op == "ods_create" and "edits" in args):
             request["edits"] = args["edits"]
             if any(len(set(edit) & {"value", "formula"}) != 1 for edit in args["edits"]):
                 raise ValueError("Supply either value or formula for each edit.")

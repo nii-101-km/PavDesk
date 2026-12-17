@@ -241,6 +241,19 @@ class Scope:
             """, *args, flag, flag, limit, offset)
             return [dict(row, archived=bool(row["archived"])) for row in rows]
 
+    def recent_hypotheses(self):
+        """Bound the sleep prompt. Archiving a parent would hide its children."""
+        with self.store._lock:
+            rows = self._query("""
+                SELECT id,version,title,content FROM current AS h
+                WHERE scope=? AND parent_id IS NULL AND NOT archived AND NOT deleted
+                  AND (title LIKE '[Hypothesis] %' OR title LIKE '[Предположение] %')
+                  AND length(content) <= 4000
+                  AND NOT EXISTS (SELECT 1 FROM current c WHERE c.scope=h.scope
+                                  AND c.parent_id=h.id AND NOT c.deleted)
+                ORDER BY updated_at DESC,id LIMIT 3""")
+            return [dict(row) for row in rows]
+
     def core(self, version=None):
         if version == 0:
             return dict(version=0, content="")
@@ -297,7 +310,14 @@ class Scope:
             version = self.publish(core, expected)["version"]
             if note:
                 source = f"turns:{after + 1}-{through + bool(partial)}"
-                self.create(note["title"], note["content"], sources=[source])
+                replacement = self.create(note["title"], note["content"], sources=[source])
+                if "refutes" in note:
+                    entry, revision = note["refutes"]
+                    old = self._expected(entry, revision)
+                    if (partial or not note["title"].startswith(("[Fact] ", "[Факт] "))
+                            or not any(h["id"] == entry for h in self.recent_hypotheses())):
+                        raise Conflict("Hypothesis no longer eligible for archival")
+                    self.update(entry, revision, archived=True, links=[*old["links"], replacement["id"]])
             if through > after:
                 self.advance(after, through)
             batch = self._query("""INSERT INTO sleep_batches

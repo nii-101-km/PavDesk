@@ -91,6 +91,16 @@
         }
         permissions.set(tool, permission);
       }
+      if (name === 'gui') {
+        enabled.oninput = () => {
+          if (!enabled.checked) controls.get('dexter').enabled.checked = false;
+        };
+      }
+      if (name === 'dexter') {
+        enabled.oninput = () => {
+          if (enabled.checked) controls.get('gui').enabled.checked = true;
+        };
+      }
       if (name === 'finish' || name === 'project_state') {
         enabled.oninput = () => {
           if (enabled.checked) controls.get(name === 'finish' ? 'project_state' : 'finish').enabled.checked = false;
@@ -160,6 +170,7 @@
     for (const [name, c] of controls) {
       c.enabled.disabled = (c.spec.task && $('cfg-loop').value !== 'task') ||
         ((c.spec.workspace && !catalog.workspace || name === 'gpu_shell' && !catalog.gpu ||
+          name === 'dexter' && !catalog.dexter ||
           name === 'device_shell' && !catalog.devices ||
           name === 'browser' && !catalog.browser) && !c.enabled.checked);
       if (c.enabled.disabled) c.enabled.checked = false;

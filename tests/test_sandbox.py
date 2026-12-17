@@ -2,13 +2,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
 from pavdesk_config import Configurator, defaults
 from pavdesk_conversations import Conversations
-from pavdesk_modules.isolated import IsolatedAgent, worker_command
+from pavdesk_modules.isolated import IsolatedAgent, SandboxError, _Loop, worker_command
+from pavlusha_core.loops import Generate, Generated, Invoke, Message, Reply, Result
 from pavdesk_modules.sandbox import Sandbox, Workspace
 from pavlusha_core.types import ProviderTurn
 
@@ -30,6 +32,27 @@ def ask(app, key):
 
 
 class SandboxTests(unittest.TestCase):
+    def test_worker_decision_contract(self):
+        loop = _Loop(False)
+        for event, wire, expected in (
+            (Message("go"), ["Generate", {"structured": True, "instruction": "go"}], Generate(True, "go")),
+            (Generated("{}"), ["Invoke", {"action": {"action": "finish"}}], Invoke({"action": "finish"})),
+            (Result({}, True, "ok"), ["Reply", {"text": "ok"}], Reply("ok")),
+        ):
+            with self.subTest(wire=wire), patch("pavdesk_modules.isolated._exchange", return_value=wire):
+                self.assertEqual(loop.step(event), expected)
+
+    def test_malformed_worker_decisions_fail_cleanly(self):
+        loop = _Loop(False)
+        for wire in (None, {}, [], ["Generate"], ["unknown", {}], [[], {}], ["Invoke", None],
+                     ["Reply", {"text": 1}], ["Reply", {"text": "ok", "extra": 1}],
+                     ["Invoke", {"action": []}], ["Invoke", {"action": {}}],
+                     ["Generate", {}], ["Generate", {"structured": 1, "instruction": "go"}],
+                     ["Generate", {"structured": True, "instruction": None}]):
+            with self.subTest(wire=wire), patch("pavdesk_modules.isolated._exchange", return_value=wire):
+                with self.assertRaises(SandboxError):
+                    loop.step(Message("go"))
+
     def test_scoped_persistence_and_migration(self):
         with TemporaryDirectory() as root, TemporaryDirectory() as other, TemporaryDirectory() as store:
             Path(root, "docs").mkdir()
@@ -80,6 +103,34 @@ class SandboxTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("PAVDESK_TEST_BWRAP") == "1", "requires Linux Bubblewrap")
 class LiveSandboxTests(unittest.TestCase):
+    def test_timeout_stops_nested_process(self):
+        with TemporaryDirectory() as tmp:
+            work = Workspace(tmp)
+            command = "(touch ready && sleep 2 && touch late) & wait"
+            result = work.shell(dict(command=command, timeout=1), None).result
+            self.assertTrue(Path(tmp, "ready").exists(), result)
+            self.assertTrue(result["timed_out"], result)
+            time.sleep(1.5)
+            self.assertFalse(Path(tmp, "late").exists())
+
+    def test_missing_selected_folder_after_restart(self):
+        from pavdesk_conversations.security import Security
+        with TemporaryDirectory() as root, TemporaryDirectory() as store:
+            folder = Path(root, "docs")
+            folder.mkdir()
+            policy = Security(Path(store), Workspace(root))
+            old = policy.settings
+            selected = dict(old["sandbox"], mode="selected", read_only=["docs"])
+            policy.save(dict(old, sandbox=selected, meta_sandbox=selected), old)
+            folder.rename(Path(root, "moved"))
+            restored = Security(Path(store), Workspace(root))
+            for workspace in (restored.workspace, restored.meta_workspace):
+                self.assertEqual(workspace.sandbox.mode, "selected")
+                self.assertIn("error", workspace.call("list_directory", {"path": "."}))
+            folder.mkdir()
+            for workspace in (restored.workspace, restored.meta_workspace):
+                self.assertEqual(workspace.call("list_directory", {"path": "."})["entries"], ["docs/"])
+
     def test_shell_network_namespaces(self):
         with TemporaryDirectory() as root:
             work = Workspace(root)

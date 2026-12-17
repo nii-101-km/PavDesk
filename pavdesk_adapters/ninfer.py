@@ -41,6 +41,7 @@ def ninfer_error(detail, *, status=None):
 class NInferAdapter(ChatProvider):
     """Use the documented OpenAI transport for an attached NInfer server."""
     backend_name = 'ninfer'
+    supports_reasoning_continuation = True
 
     # Keep the preview disabled until the live presentation is refined.
     live_content_deltas = False

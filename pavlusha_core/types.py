@@ -7,6 +7,14 @@ class AgentError(RuntimeError):
     """The runtime could not complete an operation."""
 
 
+class ToolDenied(AgentError):
+    """The permission policy rejected a validated action before dispatch."""
+
+
+class OutputLimitReached(AgentError):
+    """The provider exhausted the output budget without a complete response."""
+
+
 class PostCommitError(AgentError):
     """The operation succeeded before a listener failed. Do not retry it."""
     def __init__(self, turn):

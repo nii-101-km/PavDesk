@@ -12,6 +12,7 @@ dependencies = ["jsonschema>=4.18,<5"]
 
 [project.optional-dependencies]
 gui = ["Pillow>=9", "python-xlib>=0.33,<1"]
+dexter = ["Pillow>=9.1", "python-xlib>=0.33,<1", "msgpack>=1,<2", "websockets>=16,<17"]
 browser = ["websocket-client>=1.8,<2"]
 
 [project.scripts]

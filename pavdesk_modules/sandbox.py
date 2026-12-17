@@ -72,9 +72,12 @@ class Sandbox:
 
 
 class Workspace:
-    def __init__(self, path, storage=None, *, gpu_uuid=None, devices=()):
+    def __init__(self, path, storage=None, *, gpu_uuid=None, devices=(), dexter_port=None):
         from .resources import check_device
         self.devices = tuple(dict.fromkeys(check_device(name) for name in devices))
+        if dexter_port is not None and (type(dexter_port) is not int or not 1 <= dexter_port <= 65535):
+            raise ValueError("Invalid Dexter port")
+        self.dexter_port = dexter_port
         self.gpu_uuid = gpu_uuid
         root = Path(path).expanduser().resolve(strict=True)
         if (not root.is_dir() or root in (Path("/"), Path.home())

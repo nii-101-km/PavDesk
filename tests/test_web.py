@@ -1,5 +1,8 @@
+import os
+from pathlib import Path
+import subprocess
 import unittest
-from threading import Event
+from threading import Event, Thread
 from unittest.mock import Mock
 
 from pavlusha_core import Agent
@@ -9,6 +12,60 @@ from pavdesk_conversations import Conversation
 
 
 class WebTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("PAVDESK_TEST_WEBKIT"), "requires Xvfb, GTK 3 and WebKit2 4.1")
+    def test_chat_drafts_in_webkit(self):
+        from pavdesk_conversations import Conversations
+        from pavdesk_web.server import create_server
+
+        model = Mock(backend_name="test", model="model")
+        model.worker_completion.return_value = ProviderTurn("reply", "", "stop")
+        with Conversations(model) as app, create_server(app, 0) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                subprocess.run(["xvfb-run", "-a", "/usr/bin/python3", "-I",
+                                str(Path(__file__).with_name("webkit_chat.py")), server.launch_url],
+                               timeout=45, check=True)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual([call.args[0][-1]["content"] for call in model.worker_completion.call_args_list],
+                         ["draft A", "следующее"])
+
+    def test_continuation_keeps_native_reasoning_in_full_mode(self):
+        model = Mock(backend_name="test", model="model", supports_reasoning_continuation=True)
+        model.worker_completion.side_effect = [ProviderTurn("first ", "draft", "length"),
+                                               ProviderTurn("second", "checked", "stop"),
+                                               ProviderTurn("next", "", "stop")]
+        app = Conversation(model, mode="full")
+        app.command("chat", {"text": "question"})
+        self.wait_done(app)
+        turn = app.snapshot()["turns"][0]
+        self.assertTrue(turn["continued"])
+        self.assertEqual(turn["answer"], "first second")
+        self.assertEqual(app.messages[-2], {"role": "assistant", "content": "first ", "reasoning_content": "draft"})
+        self.assertEqual(len(app.agent.read_history()), 1)
+        app.command("chat", {"text": "later"})
+        self.wait_done(app)
+        self.assertEqual(app.messages[1]["reasoning_content"], "draft\nchecked")
+        self.assertEqual(len(app.messages), 3)
+
+    def test_continuation_is_bounded_and_stoppable(self):
+        model = Mock(backend_name="test", model="model", supports_reasoning_continuation=True)
+        model.worker_completion.return_value = ProviderTurn("", "draft", "length")
+        app = Conversation(model)
+        app.command("chat", {"text": "question"})
+        self.wait_done(app)
+        self.assertEqual(model.worker_completion.call_count, 2)
+        self.assertIn("Output token limit", app.snapshot()["turns"][0]["error"])
+        self.assertEqual(app.agent.read_history(), [])
+        stop = Event()
+        with self.assertRaises(WorkerStreamInterrupted):
+            app.agent.chat("again", should_cancel=stop.is_set,
+                           on_event=lambda kind, data: stop.set() if kind == "continuation" else None)
+        self.assertEqual(model.worker_completion.call_count, 3)
+        self.assertEqual(app.agent.read_history(), [])
+
     def wait_done(self, app):
         with app.condition:
             self.assertTrue(app.condition.wait_for(lambda: app.cancel is None, 3))

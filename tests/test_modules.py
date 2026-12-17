@@ -8,7 +8,8 @@ from pavdesk_conversations import Conversations
 from pavdesk_modules import Assembly, Contribution, load_modules
 from pavdesk_modules.builtin import StaticModule
 from pavlusha_core import Agent, AllowTools, TaskLoop, allow_all
-from pavlusha_core.tools import Observation, Outcome, declare, finish_tool
+from pavlusha_core.model_backend import WorkerStreamInterrupted
+from pavlusha_core.tools import Control, Observation, Outcome, declare, finish_tool
 from pavlusha_core.types import AgentError, ProviderTurn
 
 
@@ -24,6 +25,94 @@ def scripted(*answers):
 
 
 class ModuleTests(unittest.TestCase):
+    def test_close_only_once_even_after_cleanup_error(self):
+        first, second = Mock(), Mock()
+        first.name, second.name = "first", "second"
+        second.close.side_effect = RuntimeError("cleanup failed")
+        assembly = Assembly([first, second])
+        agent = Agent(None, assembly=assembly)
+        with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+            agent.close()
+        agent.close()
+        assembly.close()
+        first.close.assert_called_once_with()
+        second.close.assert_called_once_with()
+        with self.assertRaisesRegex(AgentError, "closed"):
+            assembly.add(Mock())
+        with self.assertRaisesRegex(AgentError, "closed"):
+            agent.chat("retry")
+
+    def test_failed_build_closes_yielded_modules_in_reverse_order(self):
+        closed = []
+        first, second = Mock(), Mock()
+        first.name, second.name = "first", "second"
+        first.close.side_effect = lambda: closed.append("first")
+        second.close.side_effect = lambda: closed.append("second")
+
+        def modules():
+            yield first
+            yield second
+            raise RuntimeError("factory failed")
+
+        with self.assertRaisesRegex(RuntimeError, "factory failed"):
+            Assembly(modules())
+        self.assertEqual(closed, ["second", "first"])
+
+    def test_failed_build_closes_duplicate_instances_once_each(self):
+        for same in (True, False):
+            with self.subTest(same=same):
+                first = Mock()
+                second = first if same else Mock()
+                first.name = second.name = "same"
+                with self.assertRaisesRegex(AgentError, "Duplicate"):
+                    Assembly([first, second])
+                first.close.assert_called_once_with()
+                second.close.assert_called_once_with()
+
+    def test_agent_closes_custom_assembly_once(self):
+        assembly = Mock()
+        agent = Agent(None, assembly=assembly)
+        agent.close()
+        agent.close()
+        assembly.close.assert_called_once_with()
+
+    def test_bad_output_does_not_vote_to_finish(self):
+        module = StaticModule("votes", Contribution())
+        module.authorize_finish = Mock(return_value=None)
+        tool = declare("count", "Count", {"text": {"type": "string"}}, ("text",),
+                       lambda args, ctx: Outcome({"bad": float("nan")},
+                                                 controls=(Control("stop", "done", finished=True),)))
+        agent = Agent(scripted(COUNT), assembly=Assembly([module]), tools=[tool],
+                      loop=TaskLoop(), policy=allow_all)
+        with self.assertRaisesRegex(AgentError, "valid JSON"):
+            agent.chat("work")
+        module.authorize_finish.assert_not_called()
+
+    def test_refresh_limit_and_cancellation(self):
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                module = StaticModule("refresh", Contribution())
+                module.refresh_requested = lambda: True
+                model = scripted()
+                agent = Agent(model, assembly=Assembly([module]), max_steps=3)
+                stopped = False
+
+                def stream(messages, on_delta, **kwargs):
+                    nonlocal stopped
+                    self.assertIs(on_delta("reasoning", "draft"), False)
+                    stopped = cancel
+                    raise WorkerStreamInterrupted(None)
+
+                model.worker_completion.side_effect = stream
+                if cancel:
+                    with self.assertRaises(WorkerStreamInterrupted):
+                        agent.chat("go", should_cancel=lambda: stopped)
+                else:
+                    with self.assertRaisesRegex(AgentError, "step limit reached during prompt refresh"):
+                        agent.chat("go")
+                self.assertEqual(model.worker_completion.call_count, 1 if cancel else 3)
+                self.assertEqual(agent.read_history(), [])
+
     def test_chat_order_lifetime_and_reset(self):
         class Notes:
             name = "notes"

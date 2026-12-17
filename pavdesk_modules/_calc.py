@@ -49,9 +49,6 @@ def main(request):
                 raise RuntimeError('Could not open workbook')
             if request['action'] == 'create':
                 doc.Sheets.getByIndex(0).Name=request['sheet']
-                doc.storeAsURL(Path(request['output']).as_uri(),
-                    (prop('FilterName','calc8'),prop('Overwrite',False)))
-                return {'sheet':request['sheet']}
             if request['action'] == 'inspect':
                 sheets=[]
                 for name in doc.Sheets.ElementNames:
@@ -74,7 +71,7 @@ def main(request):
                             'value': cell.Value if kind in ('VALUE', 'FORMULA') else (cell.String if kind == 'TEXT' else None),
                             'display': cell.String, 'error': cell.Error})
                 return {'cells': cells}
-            for edit in request['edits']:
+            for edit in request.get('edits', []):
                 cell = doc.Sheets.getByName(edit['sheet']).getCellRangeByName(edit['cell'])
                 if 'formula' in edit:
                     cell.Formula = edit['formula']
@@ -87,6 +84,8 @@ def main(request):
             doc.calculateAll()
             doc.storeAsURL(Path(request['output']).as_uri(),
                 (prop('FilterName', 'calc8'), prop('Overwrite', False)))
+            if request['action'] == 'create':
+                return {'sheet': request['sheet']}
             return {'edited': len(request['edits']), 'recalculated': True}
         finally:
             if doc is not None:

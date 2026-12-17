@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--android-config", type=Path, help="Trusted Android SDK, AVD and permission settings")
     parser.add_argument("--browser-config", type=Path, help="Trusted configuration for one selected browser page")
     parser.add_argument("--device", action="append", default=[], help="Allow a camera, serial or KVM device for selection in Security. Repeatable.")
+    parser.add_argument("--dexter-port", type=int, help="Local Dexter server port on 127.0.0.1 (requires --workdir)")
     parser.add_argument("--gpu-uuid", help="Full NVIDIA UUID for GPU Shell only")
     parser.add_argument("--workdir", help="Dedicated folder for isolated workspace modules")
     parser.add_argument("--modules", type=Path, help="Trusted local module manifest for quick-start chats")
@@ -34,6 +35,8 @@ def main():
     group.add_argument("--storage", type=Path, default=home / "pavdesk/conversations")
     group.add_argument("--memory", action="store_true", help="Do not save conversations to disk")
     args = parser.parse_args()
+    if args.dexter_port is not None and (not args.workdir or not 1 <= args.dexter_port <= 65535):
+        parser.error("--dexter-port requires --workdir and a port from 1 to 65535")
     if args.sleep_idle is not None and (not args.sleep or not 0 <= args.sleep_idle <= 86400):
         parser.error("--sleep-idle requires --sleep and a value between 0 and 86400")
     if args.sleep:
@@ -76,7 +79,7 @@ def main():
     storage = None if args.memory else args.storage
     initial = defaults(backend=args.backend, url=args.url, model=args.model, context=args.context)
     configurator = Configurator(initial, api_key=model.api_key, storage=storage, workdir=args.workdir,
-                                gpu_uuid=args.gpu_uuid, browser_config=args.browser_config,
+                                gpu_uuid=args.gpu_uuid, dexter_port=args.dexter_port, browser_config=args.browser_config,
                                 android_config=args.android_config, devices=args.device)
     factory = None
     if args.modules:

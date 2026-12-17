@@ -31,6 +31,16 @@ def profile(**settings):
 
 
 class ProgrammaticTests(unittest.TestCase):
+    def test_initial_cells_need_nested_edit_permission(self):
+        program = Programmatic(None, allowed_tools=["ods_create"], timeout_seconds=1, max_calls=1, output_limit=100)
+        conn, context = Mock(), Mock()
+        conn.gettimeout.return_value = 1
+        conn.recv.return_value = b'{"name":"ods_create","arguments":{"edits":[{}]}}\n'
+        with patch("pavdesk_modules.programmatic.monotonic", return_value=0):
+            program._dispatch(conn, [], context, 1)
+        context.call_tool.assert_not_called()
+        self.assertIn("error", json.loads(conn.sendall.call_args.args[0]))
+
     def test_preview_and_validation(self):
         with patch("subprocess.Popen", side_effect=AssertionError):
             prompt = preview(profile(allowed_tools=["count"]))

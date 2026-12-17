@@ -210,6 +210,9 @@ def main() -> None:
     try:
         if kind == "screenshot":
             image = ImageGrab.grab(xdisplay=d.get_display_name())
+            if image.getbbox() is None and not root.query_tree().children:
+                sys.stdout.buffer.write(b"NO_WINDOW")
+                return
             output = io.BytesIO()
             image.save(output, format="PNG")
             sys.stdout.buffer.write(output.getvalue())

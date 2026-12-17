@@ -7,7 +7,7 @@ from unittest.mock import patch
 from jsonschema import ValidationError
 from pavdesk_storage import JsonStorage
 from pavlusha_core.types import AgentError, ProviderTurn
-from pavlusha_core.tools import Outcome, finish_tool, declare, TEXT
+from pavlusha_core.tools import Control, Outcome, finish_tool, declare, TEXT
 from pavlusha_core import Agent, TaskLoop, Reply
 
 
@@ -35,6 +35,26 @@ class CoreTests(unittest.TestCase):
 
         self.echo = declare("echo", "Echo", {"text": TEXT}, ("text",), echo)
         self.finish = finish_tool()
+
+    def test_token_limit_discards_action(self):
+        agent = Agent(Script(), loop=TaskLoop(), tools=[self.echo, self.finish], allow=lambda a: True)
+        with patch.object(agent.model, "worker_completion", return_value=ProviderTurn(ACTION, "", "length")):
+            with self.assertRaisesRegex(AgentError, "token limit"):
+                agent.chat("work")
+        self.assertEqual(self.effects, [])
+        self.assertEqual(agent.read_history(), [])
+
+    def test_continuation_never_executes_or_replays_truncated_actions(self):
+        model = Script()
+        model.supports_reasoning_continuation = True
+        agent = Agent(model, loop=TaskLoop(), tools=[self.echo, self.finish], allow=lambda a: True)
+        steps = [ProviderTurn(ACTION, "", "stop"), ProviderTurn(ACTION, "draft", "length"),
+                 ProviderTurn(FINISH, "revised", "stop")]
+        with patch.object(model, "worker_completion", side_effect=steps) as generate:
+            self.assertEqual(agent.chat("work"), "ok")
+        self.assertEqual(generate.call_args.args[0][-2]["reasoning_content"], "draft")
+        self.assertEqual(self.effects, ["abc"])
+        self.assertEqual([r["action"]["action"] for r in agent.read_history() if r["action"]], ["echo", "finish"])
 
     def test_text_without_tools_or_task(self):
         model = Script("hi", "again")
@@ -113,6 +133,28 @@ class CoreTests(unittest.TestCase):
                 Agent(None, storage=JsonStorage(root))
             self.assertEqual(self.effects, [1])
 
+    def test_invalid_tool_result_never_replays_effect(self):
+        for invalid in (Outcome({}, controls=(Control("reset", "restart"),)),
+                        Outcome({"value": float("nan")}), Outcome({"value": object()})):
+            with self.subTest(outcome=invalid), TemporaryDirectory() as root:
+                effects = []
+
+                def invoke(args, ctx):
+                    effects.append(args["text"])
+                    return invalid
+
+                agent = Agent(Script(ACTION), loop=TaskLoop(), storage=JsonStorage(root),
+                              tools=[declare("echo", "test", {"text": TEXT}, ("text",), invoke)],
+                              allow=lambda a: True)
+                with self.assertRaises(AgentError):
+                    agent.chat("work")
+                self.assertEqual(agent.state["pending"], json.loads(ACTION))
+                with self.assertRaises(AgentError):
+                    agent.chat("retry")
+                with self.assertRaises(AgentError):
+                    JsonStorage(root)
+                self.assertEqual(effects, ["abc"])
+
     def test_manual_snapshot_is_detached(self):
         agent = Agent(Script("answer"))
         agent.chat("original")
@@ -181,6 +223,35 @@ class CoreTests(unittest.TestCase):
             agent.reset_context()
             journal = (directory / "events.jsonl").read_text().splitlines()
             self.assertEqual(json.loads(journal[-1])["history"], reopened.state["history"])
+
+    def test_non_object_event_rejected_without_rewriting_journal(self):
+        from pavdesk_storage.session import Session
+        with TemporaryDirectory() as root:
+            session = Session(root, "test")
+            session.journal("history_archived")
+            path = session.directory / "events.jsonl"
+            prefix = path.read_bytes()
+            for value in (123, None, [], "text", False):
+                for ending in (b"\n", b""):
+                    with self.subTest(value=value, ending=ending):
+                        data = prefix + json.dumps(value).encode() + ending
+                        path.write_bytes(data)
+                        with self.assertRaisesRegex(AgentError, "cannot read event journal"):
+                            session.completed_turns()
+                        with self.assertRaisesRegex(AgentError, "cannot recover event journal"):
+                            Session(root, "test")
+                        self.assertEqual(path.read_bytes(), data)
+
+    def test_torn_final_event_still_recoverable(self):
+        from pavdesk_storage.session import Session
+        with TemporaryDirectory() as root:
+            session = Session(root, "test")
+            session.complete(dict(turn_id=1, stop=False), [])
+            path = session.directory / "events.jsonl"
+            prefix = path.read_bytes()
+            path.write_bytes(prefix + b'{"kind":')
+            self.assertEqual(Session(root, "test").completed_turns()[0]["turn_id"], 1)
+            self.assertEqual(path.read_bytes(), prefix)
 
     def test_step_budget(self):
         agent = Agent(Script(ACTION), tools=[self.echo], allow=lambda a: True,

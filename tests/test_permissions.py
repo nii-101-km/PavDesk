@@ -1,7 +1,9 @@
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
 from jsonschema import ValidationError
+from pavdesk_storage import JsonStorage
 from pavlusha_core.types import AgentError, ProviderTurn
 from pavlusha_core.tools import Control, Outcome
 from pavlusha_core.tools import TEXT, declare
@@ -27,7 +29,13 @@ class PermissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(AgentError, "not permitted"):
                     agent.chat("go")
                 self.assertIsNone(agent.state["pending"])
-                self.assertEqual(agent.state["turn_id"], 0)
+                self.assertEqual(agent.state["turn_id"], 1)
+                record, = agent.read_history()
+                self.assertIsNone(record["action"])
+                self.assertIsNone(record["response"])
+                self.assertNotIn("original", str(record))
+                self.assertEqual(record["result"]["value"], {
+                    "tool": "echo", "error": "Tool not permitted", "executed": False})
         self.handler.assert_not_called()
 
     def test_registered_tools_require_approval_on_each_call(self):
@@ -37,7 +45,28 @@ class PermissionTests(unittest.TestCase):
         with self.assertRaises(AgentError):
             agent.chat("again")
         self.assertEqual(policy.call_count, 2)
+        self.assertEqual(agent.read_history()[-1]["user"], "again")
         self.handler.assert_called_once()
+
+    def test_denial_after_success_survives_restart(self):
+        self.handler.return_value = Outcome({"ok": True})
+        self.model.worker_completion.side_effect = [
+            ProviderTurn('{"action":"echo","text":"ok"}', "", "stop"),
+            ProviderTurn('{"action":"echo","text":"private"}', "hidden", "stop")]
+        with TemporaryDirectory() as root:
+            agent = self.agent(policy=Mock(side_effect=[True, False]), storage=JsonStorage(root))
+            with self.assertRaisesRegex(AgentError, "not permitted"):
+                agent.chat("go")
+            agent.close()
+            restored = self.agent(storage=JsonStorage(root))
+            first, denied = restored.read_history()
+            self.assertEqual(first["result"]["value"], {"ok": True})
+            self.assertIsNone(denied["user"])
+            self.assertIn("Tool not permitted", denied["messages"][0]["content"])
+            self.assertNotIn("private", str(denied))
+            self.assertNotIn("hidden", str(denied))
+            self.handler.assert_called_once()
+            restored.close()
 
     def test_builtin_policies_and_legacy_alias(self):
         for options in (dict(policy=AllowTools("echo")), dict(policy=allow_all), dict(allow=allow_all)):

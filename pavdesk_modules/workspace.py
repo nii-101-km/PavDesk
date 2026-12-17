@@ -10,6 +10,10 @@ STRING = {"type": "string"}
 POSITIVE = {"type": "integer", "minimum": 1}
 LIMIT = dict(POSITIVE, maximum=200)
 CELL = {"type": "string", "pattern": "^[A-Z]{1,3}[1-9][0-9]{0,6}$"}
+EDITS = {"type": "array", "minItems": 1, "maxItems": 128,
+         "items": {"type": "object", "additionalProperties": False, "required": ["sheet", "cell"],
+                   "properties": {"sheet": TEXT, "cell": CELL, "formula": TEXT,
+                                  "value": {"type": ["string", "number", "null"]}}}}
 PROPS = {
     "list_directory": ("List up to 200 entries in a folder. Default is the workspace root.", {"path": TEXT}, ()),
     "read_file": ("Read up to 200 numbered lines from a UTF-8 file. Lines start at 1.",
@@ -28,17 +32,14 @@ PROPS = {
                               "properties": {"text": TEXT, "role": {"enum": ["title", "body"]},
                                              "align": {"enum": ["left", "right", "center", "justify"]}}}}},
                    ("output_path", "paragraphs")),
-    "ods_create": ("Create a new blank Calc workbook. Default sheet name is Sheet1.",
+    "ods_create": ("Create a blank Calc workbook. Default sheet name is Sheet1.",
                    {"output_path": TEXT, "sheet": TEXT}, ("output_path",)),
     "ods_inspect": ("List Calc sheets, dimensions and revision.", {"path": TEXT}, ("path",)),
     "ods_read": ("Read a small A1 cell range in a Calc sheet.",
                  {"path": TEXT, "sheet": TEXT, "range": TEXT}, ("path", "sheet", "range")),
     "ods_edit": ("Edit cells in a new Calc copy. Use the source revision and one value or formula per cell.",
                  {"path": TEXT, "output_path": TEXT, "revision": TEXT,
-                  "edits": {"type": "array", "minItems": 1, "maxItems": 128,
-                            "items": {"type": "object", "additionalProperties": False, "required": ["sheet", "cell"],
-                                      "properties": {"sheet": TEXT, "cell": CELL, "formula": TEXT,
-                                                     "value": {"type": ["string", "number", "null"]}}}}},
+                  "edits": EDITS},
                  ("path", "output_path", "revision", "edits")),
 }
 WRITES = {"write_file", "replace_text", "drawio_save", "odt_create", "ods_create", "ods_edit"}
@@ -61,10 +62,20 @@ def _group(name, settings, context):
     workspace = _workspace(context)
 
     def tool(operation):
+        description, fields, required = PROPS[operation]
+        if operation == "ods_create" and "ods_edit" in context.get("allow", ()):
+            description = ("Create a new Calc workbook with initial values and formulas in edits. "
+                           "Default sheet is Sheet1. Supply all cells now. Existing files cannot be overwritten.")
+            fields = dict(fields, edits=EDITS)
+
         def invoke(args, ctx):
+            if operation == "ods_create" and "edits" in args:
+                permitted = context.get("tool_filter")
+                if "edits" not in fields or (permitted and not permitted("ods_edit")):
+                    return Outcome({"error": "Initial cells require ods_edit permission."})
             return Outcome(workspace.call(operation, args, writable=operation in WRITES,
                                           timeout=55 if name == "office" else 15))
-        return declare(operation, *PROPS[operation], invoke, programmatic=True)
+        return declare(operation, description, fields, required, invoke, programmatic=True)
 
     return StaticModule(name, Contribution(tools=tuple(tool(op) for op in GROUPS[name]),
                         system_instructions="Use relative paths under /work. Inspect results before claiming success."))

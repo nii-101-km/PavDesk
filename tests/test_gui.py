@@ -14,6 +14,7 @@ from pavdesk_modules import load_modules
 from pavdesk_modules.gui import Gui, SPECS, validate_gui_action, GuiError
 from pavdesk_modules.sandbox import Workspace
 from pavlusha_core.types import AgentError, ProviderTurn
+from pavlusha_core.model_backend import WorkerStreamInterrupted
 
 
 def response(name, **args):
@@ -43,6 +44,62 @@ class GuiTests(unittest.TestCase):
             assembly = load_modules(Path(__file__).parents[1] / "examples/gui.modules.json", workdir=self.root)()
             self.assertIn("gui", assembly.names)
             assembly.close()
+
+    def test_current_screen_on_new_request_only_with_view_permission(self):
+        for granted in (True, False):
+            with self.subTest(granted=granted):
+                model = Mock()
+                model.worker_completion.side_effect = [
+                    response("gui_start", command="true"), response("finish", summary="Opened"),
+                    response("finish", summary="Next"), response("finish", summary="Blocked"),
+                    response("gui_close"), response("finish", summary="Closed")]
+                blocked = set()
+                permissions = ["gui_start", "gui_close"] + (["view_gui"] if granted else [])
+                agent = build_agent(profile(*permissions), workdir=self.root, backend=model,
+                                    tool_filter=lambda name: name not in blocked)
+                self.addCleanup(agent.close)
+                runtime = Mock()
+                runtime.process.poll.return_value = None
+
+                def execute(kind, data):
+                    if kind == "gui_close":
+                        return {"state": "closed"}, None
+                    return {"state": "alive"}, b"\x89PNG\r\n\x1a\n" + kind.encode()
+
+                runtime.execute.side_effect = execute
+                with patch("pavdesk_modules.gui.GuiRuntime", return_value=runtime):
+                    agent.chat("open")
+                    agent.chat("what changed?")
+                    blocked.add("view_gui")
+                    agent.chat("blocked")
+                    blocked.clear()
+                    agent.reset_context()
+                    agent.chat("close")
+                frames = [[part["image_url"]["url"] for message in call.args[0]
+                           if isinstance(message["content"], list) for part in message["content"]
+                           if part["type"] == "image_url"] for call in model.worker_completion.call_args_list]
+                self.assertEqual(list(map(len, frames)), [0, 1, int(granted), 0, int(granted), 0])
+                if granted:
+                    self.assertNotEqual(frames[1], frames[2])
+                self.assertNotIn("base64", json.dumps(agent.export_state()))
+
+    def test_stop_after_action_does_not_replay_an_old_frame(self):
+        model = Mock()
+        model.worker_completion.side_effect = [response("gui_start", command="true"),
+                                               response("finish", summary="Current")]
+        agent = build_agent(profile("gui_start", "view_gui"), workdir=self.root, backend=model)
+        self.addCleanup(agent.close)
+        runtime = Mock()
+        runtime.process.poll.return_value = None
+        fresh = b"\x89PNG\r\n\x1a\nnew"
+        runtime.execute.side_effect = [({"state": "alive"}, b"\x89PNG\r\n\x1a\nold"), ({"state": "alive"}, fresh)]
+        events = []
+        with patch("pavdesk_modules.gui.GuiRuntime", return_value=runtime):
+            with self.assertRaises(WorkerStreamInterrupted):
+                agent.chat("open", on_event=lambda kind, data: events.append(kind),
+                           should_cancel=lambda: "action_completed" in events)
+            agent.chat("what changed?")
+        self.assertIn(base64.b64encode(fresh).decode(), str(model.worker_completion.call_args))
 
     def test_input_bounds(self):
         for action in (dict(action="click", x=800, y=0), dict(action="type_text", text="a\nb"),
@@ -118,6 +175,8 @@ class GuiTests(unittest.TestCase):
             self.addCleanup(gui.close)
             result = gui.call("gui_start", {"command": "test ! -e /dev/nvidiactl && exec sleep 60"}).result
             self.assertEqual(result.get("state"), "alive", result)
+            self.assertIn("No application window", result["observation"])
+            self.assertFalse(gui.pending.image)
         self.assertNotEqual(first.runtime.display.number, second.runtime.display.number)
         process = first.runtime.process
         display = first.runtime.display.server

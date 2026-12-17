@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from pavdesk_conversations import Conversations
-from pavlusha_core.types import ProviderTurn
+from pavdesk_storage.session import Session
+from pavlusha_core.types import AgentError, ProviderTurn
 
 
 class ConversationTests(unittest.TestCase):
@@ -23,6 +24,53 @@ class ConversationTests(unittest.TestCase):
         while state["busy"]:
             state = app.snapshot(key, after=state["version"], revision=state["revision"])
         self.assertEqual(state["turns"][-1]["status"], "complete")
+
+    def test_legacy_messages_restore_across_reset(self):
+        with Conversations(self.model, storage=self.root) as app:
+            key = app.snapshot()["id"]
+        legacy = Session(self.root / key / "pavdesk-v1", "pavdesk-conversation")
+        legacy.complete(dict(turn_id=1, stop=False), [dict(role="user", content="archived")])
+        legacy.reset("explicit")
+        legacy.complete(dict(turn_id=2, stop=False), [dict(role="user", content="old"),
+                                                     dict(role="assistant", content="answer")])
+        with Conversations(self.model, storage=self.root) as app:
+            turns = app.snapshot(key)["turns"]
+            self.assertEqual([(t["epoch"], t["user"], t["answer"]) for t in turns],
+                             [(0, "archived", ""), (1, "old", "answer")])
+            self.send(app, key, "new")
+            self.assertEqual([m["content"] for m in app.prompt(key)], ["old", "answer", "new"])
+        with Conversations(self.model, storage=self.root) as app:
+            self.assertEqual([t["user"] for t in app.snapshot(key)["turns"]], ["archived", "old", "new"])
+
+    def test_missing_journal_only_allowed_before_first_turn(self):
+        session = Session(self.root, "test")
+        self.assertEqual(session.completed_turns(), [])
+        session.complete(dict(turn_id=1, stop=False), [])
+        (self.root / "events.jsonl").unlink()
+        with self.assertRaises(AgentError):
+            session.completed_turns()
+
+    def test_bad_snapshot_isolated_until_repaired(self):
+        with Conversations(self.model, storage=self.root) as app:
+            broken = app.snapshot()["id"]
+            self.send(app, broken, "preserved")
+            good = app.create()
+        path = self.root / broken / "pavdesk-v1" / "session.json"
+        saved = path.read_bytes()
+        for data in (b"[]", b"null", b"{", b"{}", b"123", b'"text"'):
+            with self.subTest(data=data):
+                path.write_bytes(data)
+                with self.assertRaises(AgentError):
+                    Session(path.parent, "pavdesk-conversation")
+                with Conversations(self.model, storage=self.root) as app:
+                    self.assertEqual(app.snapshot()["id"], good)
+                    self.assertEqual(app.snapshot()["unavailable"], [broken])
+                    self.send(app, good, "still works")
+                self.assertEqual(path.read_bytes(), data)
+        path.write_bytes(saved)
+        with Conversations(self.model, storage=self.root) as app:
+            self.assertEqual(app.snapshot()["unavailable"], [])
+            self.assertEqual(app.snapshot(broken)["turns"][0]["user"], "preserved")
 
     def test_isolation_and_restart(self):
         with Conversations(self.model, storage=self.root) as app:

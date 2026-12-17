@@ -22,8 +22,8 @@ META_GROUPS = {
 
 ANDROID_COMMANDS = set(CATALOG["android9"]["tools"]) - {"android_check", "android_logs", "android_stop"}
 PROGRAM_TOOLS = ANDROID_COMMANDS | {"shell", "shell_gpu", "device_shell", "process_start", "execute_program",
-                                   "delegate_agent", "gui_start", "browser_evaluate"}
-NETWORK_TOOLS = (ANDROID_COMMANDS - {"android_build_check"}) | {"web_get", "browser_evaluate", "ask_expert"}
+                                   "delegate_agent", "gui_start", "gui_act", "browser_evaluate"}
+NETWORK_TOOLS = (ANDROID_COMMANDS - {"android_build_check"}) | {"web_get", "gui_act", "browser_evaluate", "ask_expert"}
 META_DEFAULT = Sandbox(mode="selected", gpu=False, programs=False)
 
 
@@ -135,6 +135,6 @@ class Security:
         if self.meta_workspace:
             if not allows(self.meta_workspace.sandbox, self.meta_workspace, tool):
                 return False
-        elif tool in GROUPS["workspace"] or (tool == "web_get" and not self.standalone["meta_network"]):
+        elif tool in GROUPS["workspace"] or (tool in NETWORK_TOOLS and not self.standalone["meta_network"]):
             return False
         return all(self._switches[key] or tool not in names for key, names in META_GROUPS.items())

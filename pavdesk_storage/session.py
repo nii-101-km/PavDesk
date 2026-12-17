@@ -10,6 +10,14 @@ import uuid
 from pavlusha_core.types import AgentError
 
 
+def _read_event(line):
+    entry = json.loads(line)
+    if not isinstance(entry, dict):
+        # A complete JSON value of the wrong type is never a torn append.
+        raise TypeError('expected a JSON object in event journal')
+    return entry
+
+
 class Session:
     def __init__(self, directory, task):
         self.directory = Path(directory)
@@ -17,10 +25,22 @@ class Session:
         self.path = self.directory / 'session.json'
         self.resumed = self.path.exists()
         if self.resumed:
-            self.state = json.loads(self.path.read_text())
+            try:
+                self.state = json.loads(self.path.read_text())
+            except (OSError, ValueError) as exc:
+                raise AgentError('cannot read session snapshot') from exc
+            if not isinstance(self.state, dict):
+                raise AgentError('expected a JSON object in session snapshot')
             if (self.state.get('version') != 1 or self.state.get('task') != task
                     or self.state.get('task_sha256') != hashlib.sha256(task.encode()).hexdigest()):
                 raise AgentError('session task/version mismatch; use a separate session directory')
+            if (not isinstance(self.state.get('session_id'), str) or not self.state['session_id']
+                    or any(type(self.state.get(k)) is not int or self.state[k] < 0
+                           for k in ('turn_id', 'context_epoch'))
+                    or not isinstance(self.state.get('history'), list)
+                    or not isinstance(self.state.get('archived_history', []), list)
+                    or 'pending' not in self.state):
+                raise AgentError('invalid session snapshot')
             if self.state.get('pending'):
                 raise AgentError('previous action has an uncertain outcome; refusing to replay it automatically')
             if self.state.get('status') == 'finished':
@@ -43,7 +63,7 @@ class Session:
             changed = False
             for index, line in enumerate(lines):
                 try:
-                    entry = json.loads(line)
+                    entry = _read_event(line)
                 except (ValueError, UnicodeError):
                     # An interrupted append may leave only the final record torn.
                     # Corruption in a complete record must still fail closed.
@@ -113,9 +133,15 @@ class Session:
             raise AgentError('invalid event journal cursor')
         records = {}
         try:
-            with (self.directory / 'events.jsonl').open() as handle:
+            try:
+                journal = (self.directory / 'events.jsonl').open()
+            except FileNotFoundError:
+                if self.state['turn_id'] == 0:
+                    return []
+                raise
+            with journal as handle:
                 for line in handle:
-                    entry = json.loads(line)
+                    entry = _read_event(line)
                     if entry.get('kind') != 'turn_completed':
                         continue
                     number = entry.get('turn_id')

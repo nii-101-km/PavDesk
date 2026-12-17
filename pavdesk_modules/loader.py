@@ -8,7 +8,7 @@ from pavlusha_core.types import AgentError
 from .assembly import Assembly
 
 
-def load_modules(path, *, workdir=None, storage=None, backend=None, allow=(), gpu_uuid=None, workspace=None):
+def load_modules(path, *, workdir=None, storage=None, backend=None, allow=(), gpu_uuid=None, workspace=None, dexter_port=None):
     """Return a zero-argument assembly factory. Python factories are trusted code."""
     path = Path(path).expanduser().resolve()
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -32,10 +32,12 @@ def load_modules(path, *, workdir=None, storage=None, backend=None, allow=(), gp
         context["workspace"] = workspace
     elif workdir:
         from .sandbox import Workspace
-        context["workspace"] = Workspace(workdir, storage, gpu_uuid=gpu_uuid)
+        context["workspace"] = Workspace(workdir, storage, gpu_uuid=gpu_uuid, dexter_port=dexter_port)
 
     def build():
-        return Assembly(factory(settings=deepcopy(settings), context=dict(context))
+        # Each agent has its own services. Factories still get independent options.
+        services = {}
+        return Assembly(factory(settings=deepcopy(settings), context=dict(context, services=services))
                         for factory, settings in factories)
 
     return build

@@ -1,7 +1,7 @@
 """The fixed web catalog. Profiles cannot supply import paths."""
 from pavdesk_modules import android9, browser, builtin, collaboration, expert, gpu_shell, gui, interactive, memory, orchestration, processes, programmatic, project_state, workspace
 from pavdesk_modules.workspace import GROUPS
-from pavdesk_modules import resources
+from pavdesk_modules import dexter, resources
 
 FACTORIES = {
     "web_get": resources.web_get, "device_shell": resources.device_shell,
@@ -9,6 +9,7 @@ FACTORIES = {
     "android9": android9.create_extension,
     "browser": browser.create_extension,
     "gui": gui.create_extension,
+    "dexter": dexter.create_extension,
     "collaboration": collaboration.create_extension,
     "processes": processes.create_extension, "gpu_shell": gpu_shell.create_extension,
     "orchestration": orchestration.create_extension, "programmatic": programmatic.create_extension,
@@ -63,6 +64,8 @@ CATALOG = {
                            "hierarchy", "tap_element", "tap", "text", "key", "adb")), workspace=True),
     "gui": module("GUI", "Run commands with workspace write access on a private display. Requires vision. No host network.",
                   *gui.SPECS, workspace=True),
+    "dexter": module("Dexter", "Perform one mouse gesture by instruction on the private GUI. Sends frames to local Dexter. Requires GUI, Network, Run programs and --dexter-port.",
+                     "gui_act", workspace=True),
     "browser": module("Browser", "Use the page selected by --browser-config. Diagnostics may contain private data. JavaScript can change the page.",
                       "browser_diagnostics", "browser_evaluate"),
     "images": module("Images", "Send an image preview on the next request. Requires vision support.",

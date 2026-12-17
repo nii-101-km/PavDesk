@@ -101,11 +101,17 @@ function renderTurn(t, i) {
   }
   get('.answer').textContent = t.answer;
   get('.note').classList.toggle('failed', t.status === 'error');
-  get('.note').textContent = t.error || (t.status === 'incomplete' ? 'Task interrupted · Completed steps remain in history' : '') || (t.status === 'stopped' ? 'Stopped · Excluded from context' :
+  get('.note').textContent = t.error || (t.status === 'generating' && t.continued ? 'Continuing after output limit…' : '') ||
+    (t.status === 'incomplete' ? 'Task interrupted · Completed steps remain in history' : '') || (t.status === 'stopped' ? 'Stopped · Excluded from context' :
     (t.status === 'generating' && !t.answer && !t.reasoning ? 'Generating…' : ''));
 }
 
 function library(s) {
+  const warning = $('restore-warning');
+  const missing = s.unavailable || [];
+  warning.hidden = !missing.length;
+  warning.textContent = missing.length ? `Unavailable chats (${missing.length}). Check saved sessions and restart.` : '';
+  warning.title = missing.join('\n');
   const active = s.conversations.find(item => item.id === s.id);
   $('title').textContent = active.title;
   document.title = active.title + ' · PavDesk';
@@ -315,8 +321,11 @@ async function command(name, data) {
     }
     await api(name, {id, ...data});
     if (name==='chat' && state.id === id) {
-      $('input').value = '';
-      resize();
+      // The user may already be editing the next draft when the server replies.
+      if ($('input').value === data.text) {
+        $('input').value = '';
+        resize();
+      }
       $('scroll').scrollTop = $('scroll').scrollHeight;
       $('input').focus();
     }

@@ -9,7 +9,7 @@ from .types import AgentError
 
 @dataclass(frozen=True)
 class CompletedTurn:
-    """Facts from one successful runtime step, independent of the loop's decisions."""
+    """Facts from one committed runtime step, independent of the loop's decisions."""
     turn_id: int
     context_epoch: int
     user: str | None
@@ -36,6 +36,7 @@ class MemoryHistory:
             messages.append({"role": "user", "content": turn.user})
         if turn.action is not None:
             messages.append({"role": "assistant", "content": turn.response["content"]})
+        if turn.result is not None:
             messages.append({"role": "user", "content": "RESULT:\n" + json.dumps(
                 turn.result["value"], ensure_ascii=False, allow_nan=False)})
         elif turn.reply is not None:

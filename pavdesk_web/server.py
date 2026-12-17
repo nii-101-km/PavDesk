@@ -87,6 +87,7 @@ def create_server(app, port=8766):
                                                 modules=CATALOG, gpu=bool(config.workspace and config.workspace.gpu_uuid),
                                                 blocked=[name for spec in CATALOG.values() for name in spec["tools"]
                                                          if not app.security.ordinary(name)],
+                                                dexter=bool(config.workspace and config.workspace.dexter_port),
                                                 devices=bool(config.workspace and config.workspace.devices),
                                                 browser=bool(config.browser),
                                                 evaluate=bool(config.browser and config.browser.allow_evaluate),

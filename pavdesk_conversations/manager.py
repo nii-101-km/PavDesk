@@ -10,6 +10,7 @@ from threading import Condition
 from time import time_ns
 from uuid import uuid4
 
+from pavlusha_core.types import AgentError
 from pavdesk_memory import MemoryStore
 from pavdesk_memory.budget import Budget
 from .conversation import Conversation, POLICIES
@@ -61,6 +62,7 @@ class Conversations:
         self.capacity = capacity
         self._condition = Condition()
         self._entries = {}
+        self._unavailable = []
         self._revision = 0
         self._closed = False
         self.isolate_meta = isolate_meta
@@ -207,15 +209,26 @@ class Conversations:
             path = directory / "conversation.json"
             if not path.is_file():
                 continue
-            meta = json.loads(path.read_text(encoding="utf-8"))
-            if not (directory / "pavdesk-v1/session.json").is_file():
-                raise RuntimeError("Missing conversation session.")
+            try:
+                meta = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self._unavailable.append(directory.name)
+                continue
+            if not isinstance(meta, dict) or not (directory / "pavdesk-v1/session.json").is_file():
+                self._unavailable.append(directory.name)
+                continue
             profile = meta.get("profile")
             workspace_id = meta.get("workspace_id")
             key, peer = directory.name, meta.get("peer")
             mailbox = self._mailbox(key, peer, profile)
-            chat = self._chat(key, meta["mode"], directory, profile, restoring=True, workspace_id=workspace_id,
-                              mailbox=mailbox)
+            try:
+                chat = self._chat(key, meta["mode"], directory, profile, restoring=True, workspace_id=workspace_id,
+                                  mailbox=mailbox)
+            except AgentError:
+                if mailbox:
+                    mailbox.close()
+                self._unavailable.append(key)
+                continue
             self._entries[key] = _Entry(_title(meta["title"]), meta["created"], chat, directory, profile,
                                         workspace_id, peer, mailbox)
         for key, entry in self._entries.items():
@@ -465,7 +478,7 @@ class Conversations:
             profile = entry.profile
             if self.scheduler and self.scheduler.enabled(key):
                 state["sleep"] = self.scheduler.snapshot(key)
-            return dict(state, id=key, conversations=items, revision=self._revision,
+            return dict(state, id=key, conversations=items, revision=self._revision, unavailable=list(self._unavailable),
                         configurable=self.configurator is not None, peer=entry.peer,
                         shared=entry.mailbox.overview() if entry.peer else None,
                         interactive=bool(profile and "interactive" in profile["modules"]))

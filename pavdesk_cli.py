@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--url")
     parser.add_argument("--model")
     parser.add_argument("--storage")
+    parser.add_argument("--dexter-port", type=int, help="Local Dexter server port on 127.0.0.1 (requires --workdir)")
     parser.add_argument("--gpu-uuid", help="Full NVIDIA UUID for GPU Shell only")
     parser.add_argument("--workdir", help="Dedicated folder for isolated workspace modules")
     parser.add_argument("--modules", help="Trusted local module manifest")
@@ -54,6 +55,8 @@ def main():
                         help="Working history policy (default: chat)")
     parser.add_argument("--backend", choices=["chat-completions", "ninfer"], default="chat-completions")
     args = parser.parse_args()
+    if args.dexter_port is not None and (not args.workdir or not 1 <= args.dexter_port <= 65535):
+        parser.error("--dexter-port requires --workdir and a port from 1 to 65535")
     if args.gpu_uuid:
         if not args.workdir:
             parser.error("--gpu-uuid requires --workdir")
@@ -81,7 +84,7 @@ def main():
     if args.modules:
         from pavdesk_modules import load_modules
         assembly = load_modules(args.modules, workdir=args.workdir, storage=args.storage,
-                                backend=model, allow=args.allow_tool, gpu_uuid=args.gpu_uuid)()
+                                backend=model, allow=args.allow_tool, gpu_uuid=args.gpu_uuid, dexter_port=args.dexter_port)()
         if "gpu_shell" in assembly.names and not args.gpu_uuid:
             parser.error("GPU Shell requires --gpu-uuid")
         if "interactive" in assembly.names and args.context == "none":

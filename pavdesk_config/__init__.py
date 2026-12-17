@@ -72,6 +72,8 @@ def validate(profile):
     modules = p["modules"]
     if type(modules) is not dict or modules.keys() - FACTORIES.keys():
         raise ConfigError("Unknown module.")
+    if "dexter" in modules and "gui" not in modules:
+        raise ConfigError("Enable GUI to use Dexter.")
     for name, settings in modules.items():
         fields = CATALOG[name]["fields"]
         if type(settings) is not dict:
@@ -139,7 +141,8 @@ def build_agent(profile, *, storage=None, api_key="", backend=None, workdir=None
         if workdir is None:
             raise ConfigError("Launch with --workdir to use workspace modules.")
         workspace = Workspace(workdir, storage)
-    context = {"collaboration": collaboration, "backend": backend, "allow": p["allow"],
+    context = {"services": {}, "collaboration": collaboration, "backend": backend,
+               "allow": p["allow"], "tool_filter": tool_filter,
                "workspace": workspace, "preview": isinstance(workspace, _PreviewWorkspace),
                "local_expert": True, "browser": browser, "android": android, "memory": memory}
     modules = (factory(settings=p["modules"][name], context=context)
@@ -190,8 +193,10 @@ def preview(profile, *, browser=None, android=None, tool_filter=None):
 
 class Configurator:
     """Bind profiles to launch credentials and a template store."""
-    def __init__(self, initial, *, api_key="", storage=None, workdir=None, gpu_uuid=None, browser_config=None, android_config=None, devices=()):
-        self.workspace = Workspace(workdir, storage, gpu_uuid=gpu_uuid, devices=devices) if workdir else None
+    def __init__(self, initial, *, api_key="", storage=None, workdir=None, gpu_uuid=None,
+                 browser_config=None, android_config=None, devices=(), dexter_port=None):
+        self.workspace = Workspace(workdir, storage, gpu_uuid=gpu_uuid, devices=devices,
+                                   dexter_port=dexter_port) if workdir else None
         self.browser = BrowserConfig(browser_config, self.workspace) if browser_config else None
         self.android = {}
         if android_config:
@@ -211,6 +216,8 @@ class Configurator:
         p = validate(profile)
         if needs_workspace(p) and self.workspace is None:
             raise ConfigError("Restart with --workdir to enable workspace modules.")
+        if "dexter" in p["modules"] and not self.workspace.dexter_port:
+            raise ConfigError("Launch with --dexter-port to enable Dexter.")
         if "device_shell" in p["modules"] and not self.workspace.devices:
             raise ConfigError("Launch with --device /dev/... to enable Device Shell.")
         if "gpu_shell" in p["modules"] and not self.workspace.gpu_uuid:
@@ -237,6 +244,10 @@ class Configurator:
             if not self.workspace:
                 return None
             identity = self.workspace.identity
+            if "dexter" in profile["modules"]:
+                if not self.workspace.dexter_port:
+                    return None
+                identity = sha256(f"{identity}:dexter:{self.workspace.dexter_port}".encode()).hexdigest()
             if "device_shell" in profile["modules"]:
                 if not self.workspace.devices:
                     return None

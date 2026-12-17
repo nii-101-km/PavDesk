@@ -181,6 +181,8 @@ class Programmatic:
             name, args = request(conn)
             if name not in self.allowed or monotonic() >= deadline:
                 raise ValueError("Tool unavailable")
+            if name == "ods_create" and "edits" in args and "ods_edit" not in self.allowed:
+                raise ValueError("Initial cells require ods_edit permission")
             record.update(name=name, status="failed")
             value = context.call_tool({"action": name, **args})
             record["status"] = "returned"
