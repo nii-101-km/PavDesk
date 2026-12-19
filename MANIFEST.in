@@ -1,0 +1,2 @@
+include README.md RELEASE_NOTES.md run-web.sh
+include examples/local-models/README.md examples/local-models/templates.json

@@ -97,7 +97,7 @@ def drive(ws, pointer, instruction):
             raise ValueError
         return data
 
-    send("config", protocol_version=PROTOCOL, package_version="0.1.0", platform="linux", features=[])
+    send("config", protocol_version=PROTOCOL, package_version="0.2.0", platform="linux", features=[])
     config = receive("server_config")
     hz = config["control_hz"]
     stride = config["image_schedule"]["request_stride"]

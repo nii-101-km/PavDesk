@@ -1,24 +1,17 @@
-# PavDesk 0.1.0
+# PavDesk 0.2.0
 
-This first release lets you run a local agent, give two agents a shared task, and inspect what they did and what they remembered.
+This release adds six local model templates and an optional way to run longer tasks.
 
-## Try it
+## Local model templates
 
-From the source checkout, run the [offline demo](README.md#quick-start) with Python 3.10 or later. For live chat, start a model server and follow the [web setup](README.md#run-the-web-app). The [warehouse exercise](README.md#try-a-two-agent-task) gives two agents a small purchase order with totals you can verify.
+Choose a Chat or Task profile for Glimmer 1.5 30B, Mistral NemoChonk 95B or Qwen4 35B. Chat runs without tools. Task enables file operations, shell commands and LibreOffice Calc in a dedicated workspace.
 
-## Highlights
+Follow the [setup guide](https://github.com/nii-101-km/PavDesk/tree/v0.2.0/examples/local-models) to try the templates with a separate history. The source archive includes the examples. Start your model server separately and check the endpoint and model ID before use. Model weights are not bundled.
 
-- Run Pavlusha Core independently with a Python model backend, or use PavDesk with NInfer or a Chat Completions server.
-- Give two agents a shared workspace and mailbox. Inspect their plans and votes before they finish.
-- Review memory notes with MetaPavlusha. Archive a refuted hypothesis and link it to the correction.
-- Set separate security policies for Pavlusha and MetaPavlusha, then choose tools for each chat.
-- Use optional modules for files, LibreOffice Calc, browser inspection and desktop control with Dexter.
+## Longer tasks
 
-## Before enabling tools
+Run `./run-web.sh --unlimited-steps` to remove the 32-step limit for new and restored foreground Task conversations on that server. The default stays at 32 steps. Context and output limits still apply. Use Stop if an agent starts repeating actions.
 
-- Saved conversations can include model reasoning and tool results in plain text. Start with `--memory` for a temporary session.
-- Chats using the same workspace share files. Use disposable copies and grant only the permissions needed for the task.
-- Sandbox and private desktop features require Linux and additional system tools. Model weights are not bundled.
-- Check agent conclusions against the underlying files. Memory notes and agreement between agents can both be wrong.
+## Installation
 
-See the [technical guide](README-core.md) for setup, security and migration notes. PavDesk is released under the [MIT License](LICENSE).
+Install the wheel with Python 3.10 or later, or unpack the source archive for the launch script and examples. Verify downloaded packages with `sha256sum -c SHA256SUMS`. See the [technical guide](https://github.com/nii-101-km/PavDesk/blob/v0.2.0/README-core.md) for optional dependencies and workspace security.
