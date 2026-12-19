@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--model", default="qwen4-35b-a3b")
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1")
     parser.add_argument("--context", choices=POLICIES, default="chat")
+    parser.add_argument("--unlimited-steps", action="store_true",
+                        help="Remove the step limit for new and restored foreground Task conversations")
     parser.add_argument("--meta", action="store_true", help="Enable the local MetaPavlusha maintenance chat")
     parser.add_argument("--sleep", action="store_true", help="Enable automatic private memory maintenance and --meta")
     parser.add_argument("--sleep-idle", type=int, help="Idle seconds before background maintenance (default 120)")
@@ -89,7 +91,7 @@ def main():
             if args.meta else None)
     with (Conversations(model, args.context, capacity, storage=storage, assembly_factory=factory,
                         configurator=configurator, meta_backend=meta, meta_budget=meta_budget,
-                        sleep_idle=args.sleep_idle, isolate_meta=True) as app,
+                        sleep_idle=args.sleep_idle, isolate_meta=True, unlimited_steps=args.unlimited_steps) as app,
           create_server(app, args.port) as server):
         print("Conversations in memory" if storage is None else f"Saving conversations to {storage}", flush=True)
         if args.workdir or args.browser_config or args.meta:

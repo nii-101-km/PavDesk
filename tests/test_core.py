@@ -253,6 +253,12 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(Session(root, "test").completed_turns()[0]["turn_id"], 1)
             self.assertEqual(path.read_bytes(), prefix)
 
+    def test_unlimited_steps_can_finish_after_the_default_budget(self):
+        agent = Agent(Script(*([ACTION] * 20), FINISH), tools=[self.echo, self.finish],
+                      allow=lambda a: True, loop=TaskLoop(), max_steps=None)
+        self.assertEqual(agent.chat("go"), "ok")
+        self.assertEqual(self.effects, ["abc"] * 20)
+
     def test_step_budget(self):
         agent = Agent(Script(ACTION), tools=[self.echo], allow=lambda a: True,
                       loop=TaskLoop(), max_steps=2)

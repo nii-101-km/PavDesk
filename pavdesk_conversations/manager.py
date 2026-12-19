@@ -51,10 +51,11 @@ class _Entry:
 
 class Conversations:
     def __init__(self, backend, mode="chat", capacity=None, *, storage=None, assembly_factory=None, configurator=None,
-                 meta_backend=None, meta_budget=None, sleep_idle=None, isolate_meta=False):
+                 meta_backend=None, meta_budget=None, sleep_idle=None, isolate_meta=False, unlimited_steps=False):
         if mode not in POLICIES:
             raise ValueError("Unknown context mode")
         self.configurator = configurator
+        self.unlimited_steps = unlimited_steps
         self._workspace = configurator.workspace if configurator else None
         self._assembly_factory = assembly_factory
         self.backend = backend
@@ -268,6 +269,8 @@ class Conversations:
                                                   collaboration=mailbox, memory=memory, budget=budget, tool_filter=self.security.ordinary)
             else:
                 agent = self.configurator.build(params, storage=directory, collaboration=mailbox, memory=memory, budget=budget, tool_filter=self.security.ordinary)
+            if self.unlimited_steps and profile["loop"] == "task":
+                agent.max_steps = None
             same_model = all(profile[k] == self.configurator.initial[k] for k in ("backend", "model", "url"))
             return Conversation(agent.model, mode, self.capacity if same_model else None, agent=agent,
                                 task=profile["loop"] == "task", budget=budget, condition=self._condition, on_busy_change=self._activity, before_generation=self._before_generation)

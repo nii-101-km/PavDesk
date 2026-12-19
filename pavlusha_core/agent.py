@@ -1,6 +1,7 @@
 """Single-owner synchronous runtime. No workspace, shell or model server startup."""
 from copy import deepcopy
 from dataclasses import asdict, replace
+from itertools import count
 import json
 from threading import Lock
 from typing import Protocol
@@ -352,7 +353,8 @@ class Agent:
         event = Message(text)
         incoming = text
         response = view = None
-        for step in range(self.max_steps):
+        steps = count() if self.max_steps is None else range(self.max_steps)
+        for step in steps:
             if cancelled and cancelled():
                 raise WorkerStreamInterrupted(response)
             decision = self._loop.step(deepcopy(event))

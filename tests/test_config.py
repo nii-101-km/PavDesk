@@ -83,6 +83,17 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             config.build(dict(task(), url="https://other.invalid/v1"))
 
+    def test_unlimited_steps_follow_server_settings_on_restart(self):
+        with TemporaryDirectory() as root:
+            config = Configurator(defaults(), storage=root)
+            with Conversations(Mock(), storage=root, configurator=config, unlimited_steps=True) as chats:
+                key = chats.create(profile=task())
+                self.assertIsNone(chats._entry(key).chat.agent.max_steps)
+            with Conversations(Mock(), storage=root, configurator=config) as chats:
+                self.assertEqual(chats._entry(key).chat.agent.max_steps, 32)
+            with Conversations(Mock(), storage=root, configurator=config, unlimited_steps=True) as chats:
+                self.assertIsNone(chats._entry(key).chat.agent.max_steps)
+
     def test_task_and_profile_survive_template_update_and_restart(self):
         with TemporaryDirectory() as root:
             config = Configurator(defaults(), storage=root)

@@ -39,6 +39,8 @@ Start your model server separately. For a first session with a local Chat Comple
 
 Open the URL printed in the terminal. With NInfer serving `qwen4-35b-a3b` on port 8080, the shorter command is `./run-web.sh --memory`. Stop PavDesk with Ctrl+C.
 
+Use `./run-web.sh --unlimited-steps` to remove the 32-step limit for new and restored Task conversations in that server. A tool call normally takes two steps. Stop still cancels a running task. Context and output limits still apply.
+
 ![The PavDesk chat window with a conversation sidebar, the Pavlusha mascot and the message composer](docs/images/pavdesk.png)
 
 **Storage matters.** Leave out `--memory` to keep sessions across launches. PavDesk then saves conversation history, including model reasoning, in plain text under `$XDG_DATA_HOME/pavdesk/conversations` (normally `~/.local/share/pavdesk/conversations`). Keep private launch links out of screenshots and logs. A remote model server receives the prompts and tool results sent to it.
