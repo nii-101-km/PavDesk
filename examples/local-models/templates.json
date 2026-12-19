@@ -1,0 +1,161 @@
+{
+  "Glimmer 1.5 30B · Chat": {
+    "backend": "chat-completions",
+    "url": "http://127.0.0.1:18087/v1",
+    "model": "glimmer",
+    "context": "chat",
+    "temperature": 0.3,
+    "max_tokens": 8192,
+    "budget": {
+      "token_limit": 0,
+      "turn_limit": 0,
+      "token_threshold": 0,
+      "turn_threshold": 0
+    },
+    "system": "",
+    "loop": "chat",
+    "modules": {},
+    "allow": []
+  },
+  "Glimmer 1.5 30B · Task": {
+    "backend": "chat-completions",
+    "url": "http://127.0.0.1:18087/v1",
+    "model": "glimmer",
+    "context": "full",
+    "temperature": 0,
+    "max_tokens": 8192,
+    "budget": {
+      "token_limit": 0,
+      "turn_limit": 0,
+      "token_threshold": 0,
+      "turn_threshold": 0
+    },
+    "system": "",
+    "loop": "task",
+    "modules": {
+      "filesystem": {},
+      "finish": {},
+      "shell": {},
+      "office": {}
+    },
+    "allow": [
+      "list_directory",
+      "find_text",
+      "read_file",
+      "write_file",
+      "replace_text",
+      "finish",
+      "shell",
+      "ods_create",
+      "ods_read",
+      "ods_inspect",
+      "ods_edit"
+    ]
+  },
+  "Mistral NemoChonk 95B · Chat": {
+    "backend": "ninfer",
+    "url": "http://127.0.0.1:18081/v1",
+    "model": "nano",
+    "context": "chat",
+    "temperature": 0.3,
+    "max_tokens": 8192,
+    "budget": {
+      "token_limit": 0,
+      "turn_limit": 0,
+      "token_threshold": 0,
+      "turn_threshold": 0
+    },
+    "system": "",
+    "loop": "chat",
+    "modules": {},
+    "allow": []
+  },
+  "Mistral NemoChonk 95B · Task": {
+    "backend": "ninfer",
+    "url": "http://127.0.0.1:18081/v1",
+    "model": "nano",
+    "context": "full",
+    "temperature": 0,
+    "max_tokens": 8192,
+    "budget": {
+      "token_limit": 0,
+      "turn_limit": 0,
+      "token_threshold": 0,
+      "turn_threshold": 0
+    },
+    "system": "",
+    "loop": "task",
+    "modules": {
+      "filesystem": {},
+      "finish": {},
+      "shell": {},
+      "office": {}
+    },
+    "allow": [
+      "list_directory",
+      "find_text",
+      "read_file",
+      "write_file",
+      "replace_text",
+      "finish",
+      "shell",
+      "ods_create",
+      "ods_read",
+      "ods_inspect",
+      "ods_edit"
+    ]
+  },
+  "Qwen4 35B · Chat": {
+    "backend": "ninfer",
+    "url": "http://127.0.0.1:8080/v1",
+    "model": "qwen4-35b-a3b",
+    "context": "chat",
+    "temperature": 0.3,
+    "max_tokens": 8192,
+    "budget": {
+      "token_limit": 0,
+      "turn_limit": 0,
+      "token_threshold": 0,
+      "turn_threshold": 0
+    },
+    "system": "",
+    "loop": "chat",
+    "modules": {},
+    "allow": []
+  },
+  "Qwen4 35B · Task": {
+    "backend": "ninfer",
+    "url": "http://127.0.0.1:8080/v1",
+    "model": "qwen4-35b-a3b",
+    "context": "full",
+    "temperature": 0,
+    "max_tokens": 8192,
+    "budget": {
+      "token_limit": 0,
+      "turn_limit": 0,
+      "token_threshold": 0,
+      "turn_threshold": 0
+    },
+    "system": "",
+    "loop": "task",
+    "modules": {
+      "filesystem": {},
+      "finish": {},
+      "shell": {},
+      "office": {}
+    },
+    "allow": [
+      "list_directory",
+      "find_text",
+      "read_file",
+      "write_file",
+      "replace_text",
+      "finish",
+      "shell",
+      "ods_create",
+      "ods_read",
+      "ods_inspect",
+      "ods_edit"
+    ]
+  }
+}
